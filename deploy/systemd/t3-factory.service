@@ -1,0 +1,28 @@
+[Unit]
+Description=T3 Software Factory Control Plane & Web UI
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/t3-software-factory
+ExecStart=/usr/bin/env node /opt/t3-software-factory/dist/server/index.js
+Restart=on-failure
+RestartSec=3
+
+# Bind locally and place Tailscale Serve or Caddy in front for Tailnet HTTPS
+Environment=T3_FACTORY_HOST=127.0.0.1
+Environment=T3_FACTORY_PORT=4377
+Environment=T3_CODE_URL=http://127.0.0.1:3773
+Environment=T3_FACTORY_REQUIRE_AUTH=true
+Environment=T3_FACTORY_MAX_CONCURRENCY=4
+Environment=T3_FACTORY_SERIALIZE_PER_REPO=true
+
+# Optional: uncomment and point to your Tailscale HTTPS URL for webhook/OAuth callbacks
+# Environment=T3_FACTORY_BASE_URL=https://t3-host.your-tailnet.ts.net:4377
+
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target

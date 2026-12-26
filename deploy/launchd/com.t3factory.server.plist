@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.t3factory.server</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/env</string>
+    <string>node</string>
+    <string>/ABSOLUTE/PATH/TO/t3-software-factory/dist/server/index.js</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/Users/YOUR_USER/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    <key>T3_FACTORY_HOST</key>
+    <string>127.0.0.1</string>
+    <key>T3_FACTORY_PORT</key>
+    <string>4377</string>
+    <key>T3_CODE_URL</key>
+    <string>http://127.0.0.1:3773</string>
+    <key>T3_FACTORY_REQUIRE_AUTH</key>
+    <string>true</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/tmp/t3-factory.stdout.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/t3-factory.stderr.log</string>
+</dict>
+</plist>

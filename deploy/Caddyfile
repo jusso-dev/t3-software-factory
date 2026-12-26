@@ -1,0 +1,15 @@
+# Reverse proxy example for exposing T3 Software Factory over private LAN/Tailnet TLS.
+# Replace the site address with your Tailnet MagicDNS or internal domain.
+# Keep T3 Software Factory bound to 127.0.0.1:4377 and T3_FACTORY_REQUIRE_AUTH=true.
+
+factory.internal.lan:443 {
+  tls internal
+
+  # Disable buffering for real-time Server-Sent Events (/api/events/stream)
+  @sse path /api/events/stream
+  reverse_proxy @sse 127.0.0.1:4377 {
+    flush_interval -1
+  }
+
+  reverse_proxy 127.0.0.1:4377
+}
