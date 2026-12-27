@@ -109,3 +109,91 @@ func TestLoadRuntimeConfigDefaultsAndOverrides(t *testing.T) {
 		t.Fatalf("expected pollIntervalMs clamped to 1500, got %d", cfg2.DefaultPollIntervalMs)
 	}
 }
+
+func TestDiscoverWebDistDir(t *testing.T) {
+	writeFile := func(path, content string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("prefers built dist/web over unbuilt repo web/ when running from bin/", func(t *testing.T) {
+		repo := t.TempDir()
+		binDir := filepath.Join(repo, "bin")
+		if err := os.MkdirAll(binDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		// Unbuilt Vite source root at <repo>/web
+		writeFile(filepath.Join(repo, "web", "index.html"), `<script type="module" src="/src/main.tsx"></script>`)
+		writeFile(filepath.Join(repo, "web", "src", "main.tsx"), `export {};`)
+
+		// Without dist/web built yet, must NOT pick unbuilt <repo>/web
+		if got := discoverWebDistDir("", binDir, repo); got != "" {
+			t.Fatalf("expected empty dir when only unbuilt web/ exists, got %q", got)
+		}
+
+		// Also must skip <repo>/web even if binary sits directly in <repo>/ or explicit points to it
+		if got := discoverWebDistDir("", repo, repo); got != "" {
+			t.Fatalf("expected empty dir when exeDir/web has src/main.tsx, got %q", got)
+		}
+		if got := discoverWebDistDir(filepath.Join(repo, "web"), binDir, repo); got != "" {
+			t.Fatalf("expected explicit unbuilt Vite root to be skipped, got %q", got)
+		}
+
+		// Once dist/web is built, binary in bin/ resolves <repo>/dist/web
+		builtDist := filepath.Join(repo, "dist", "web")
+		writeFile(filepath.Join(builtDist, "index.html"), `<html>built</html>`)
+		if got := discoverWebDistDir("", binDir, filepath.Join(repo, "other")); got != builtDist {
+			t.Fatalf("expected %q, got %q", builtDist, got)
+		}
+	})
+
+	t.Run("prioritizes dist/web and web/dist over exeDir/web", func(t *testing.T) {
+		root := t.TempDir()
+		exeWeb := filepath.Join(root, "web")
+		writeFile(filepath.Join(exeWeb, "index.html"), `<html>exe-web</html>`)
+
+		// Falls back to exeDir/web when no dist/web or web/dist exists and no src/main.tsx
+		if got := discoverWebDistDir("", root, root); got != exeWeb {
+			t.Fatalf("expected fallback to %q, got %q", exeWeb, got)
+		}
+
+		// cwd/dist/web takes precedence over exeDir/web
+		cwd := t.TempDir()
+		cwdDist := filepath.Join(cwd, "dist", "web")
+		writeFile(filepath.Join(cwdDist, "index.html"), `<html>cwd-dist</html>`)
+		if got := discoverWebDistDir("", root, cwd); got != cwdDist {
+			t.Fatalf("expected cwd dist/web %q over exeDir/web, got %q", cwdDist, got)
+		}
+
+		// exeDir/web/dist takes precedence over cwd/dist/web
+		exeWebDist := filepath.Join(root, "web", "dist")
+		writeFile(filepath.Join(exeWebDist, "index.html"), `<html>exe-web-dist</html>`)
+		if got := discoverWebDistDir("", root, cwd); got != exeWebDist {
+			t.Fatalf("expected exeDir/web/dist %q, got %q", exeWebDist, got)
+		}
+
+		// exeDir/dist/web takes highest precedence (after explicit)
+		exeDistWeb := filepath.Join(root, "dist", "web")
+		writeFile(filepath.Join(exeDistWeb, "index.html"), `<html>exe-dist-web</html>`)
+		if got := discoverWebDistDir("", root, cwd); got != exeDistWeb {
+			t.Fatalf("expected exeDir/dist/web %q, got %q", exeDistWeb, got)
+		}
+	})
+
+	t.Run("drops exeDir/../web even without src/main.tsx", func(t *testing.T) {
+		root := t.TempDir()
+		binDir := filepath.Join(root, "bin")
+		if err := os.MkdirAll(binDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(filepath.Join(root, "web", "index.html"), `<html>parent-web</html>`)
+		if got := discoverWebDistDir("", binDir, t.TempDir()); got != "" {
+			t.Fatalf("expected exeDir/../web to be ignored, got %q", got)
+		}
+	})
+}

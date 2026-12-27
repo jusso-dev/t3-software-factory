@@ -147,7 +147,7 @@ type DispatchJobRequest struct {
 	Source             JobSource      `json:"source,omitempty"`
 	SourceRef          *string        `json:"sourceRef,omitempty"`
 	EnvironmentID      *string        `json:"environmentId,omitempty"`
-	WorktreeBase       NullableString `json:"worktreeBase,omitempty"`
+	WorktreeBase       NullableString `json:"worktreeBase,omitzero"`
 	Branch             *string        `json:"branch,omitempty"`
 	ProviderInstanceID *string        `json:"providerInstanceId,omitempty"`
 	Model              *string        `json:"model,omitempty"`
@@ -160,7 +160,7 @@ type SweepReposRequest struct {
 	Prompt             string         `json:"prompt"`
 	BlueprintID        *string        `json:"blueprintId,omitempty"`
 	TitlePrefix        string         `json:"titlePrefix,omitempty"`
-	WorktreeBase       NullableString `json:"worktreeBase,omitempty"`
+	WorktreeBase       NullableString `json:"worktreeBase,omitzero"`
 	ProviderInstanceID *string        `json:"providerInstanceId,omitempty"`
 	Model              *string        `json:"model,omitempty"`
 	RuntimeMode        *string        `json:"runtimeMode,omitempty"`
@@ -221,7 +221,7 @@ type CreateScheduleRequest struct {
 	BlueprintID        *string         `json:"blueprintId,omitempty"`
 	Prompt             string          `json:"prompt"`
 	Trigger            ScheduleTrigger `json:"trigger"`
-	WorktreeBase       NullableString  `json:"worktreeBase,omitempty"`
+	WorktreeBase       NullableString  `json:"worktreeBase,omitzero"`
 	BranchPrefix       *string         `json:"branchPrefix,omitempty"`
 	ProviderInstanceID *string         `json:"providerInstanceId,omitempty"`
 	Model              *string         `json:"model,omitempty"`
@@ -239,11 +239,11 @@ type UpdateScheduleRequest struct {
 	Title              *string          `json:"title,omitempty"`
 	Enabled            *bool            `json:"enabled,omitempty"`
 	Prompt             *string          `json:"prompt,omitempty"`
-	BlueprintID        NullableString   `json:"blueprintId,omitempty"`
+	BlueprintID        NullableString   `json:"blueprintId,omitzero"`
 	Trigger            *ScheduleTrigger `json:"trigger,omitempty"`
-	WorktreeBase       NullableString   `json:"worktreeBase,omitempty"`
-	ProviderInstanceID NullableString   `json:"providerInstanceId,omitempty"`
-	Model              NullableString   `json:"model,omitempty"`
+	WorktreeBase       NullableString   `json:"worktreeBase,omitzero"`
+	ProviderInstanceID NullableString   `json:"providerInstanceId,omitzero"`
+	Model              NullableString   `json:"model,omitzero"`
 }
 
 type TriggerScheduleRequest struct {
