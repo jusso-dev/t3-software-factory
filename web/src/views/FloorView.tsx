@@ -50,7 +50,6 @@ export const FloorView: React.FC<FloorViewProps> = ({
 
   const activeProviders = providers.filter((p) => p.canRunChildTask && p.models.length > 0);
   const selectedProvider = activeProviders.find((p) => p.providerInstanceId === providerId);
-
   const selectedRepoId = repoRef || overview.repos[0]?.id || '';
 
   const handleDispatch = async (e: React.FormEvent) => {
@@ -92,6 +91,8 @@ export const FloorView: React.FC<FloorViewProps> = ({
     }
   };
 
+  const needsInputCount = overview.counts.waitingJobs + overview.counts.waitingT3Threads;
+  const activeWorkersCount = overview.counts.activeJobs + overview.counts.activeT3Threads;
   const waitingJobs = overview.jobs.filter((j) => j.status === 'waiting_input');
   const waitingThreads = overview.threads.filter(
     (t) => t.waitingForInput || t.status === 'waiting',
@@ -100,25 +101,60 @@ export const FloorView: React.FC<FloorViewProps> = ({
     .filter((s) => s.enabled && s.nextRunAt)
     .slice(0, 6);
 
+  const kpiMetrics: Array<{
+    label: string;
+    value: number;
+    sub: string;
+    alert?: 'warn';
+    action: () => void;
+  }> = [
+    {
+      label: 'Active Workers',
+      value: activeWorkersCount,
+      sub: `${overview.counts.activeJobs} factory · ${overview.counts.activeT3Threads} T3`,
+      action: () => onNavigate('jobs'),
+    },
+    {
+      label: 'Needs Input',
+      value: needsInputCount,
+      sub: `${overview.counts.queuedJobs} queued`,
+      alert: needsInputCount > 0 ? 'warn' : undefined,
+      action: () => onNavigate('jobs'),
+    },
+    {
+      label: '24h Output',
+      value: overview.counts.succeededJobs24h,
+      sub: `${overview.counts.failedJobs24h} failed`,
+      action: () => onNavigate('jobs'),
+    },
+    {
+      label: 'Active Schedules',
+      value: overview.counts.enabledSchedulesCount,
+      sub: `${overview.schedules.length} total`,
+      action: () => onNavigate('schedules'),
+    },
+    {
+      label: 'Registered Repos',
+      value: overview.counts.reposCount,
+      sub: `${overview.counts.linkedEnvironmentsCount} linked hosts`,
+      action: () => onNavigate('repos'),
+    },
+  ];
+
   return (
     <div className="space-y-6">
-      {/* OAuth hint strip when in CLI-only mode */}
+      {/* OAuth hint strip when in CLI-only or disconnected mode */}
       {!overview.connection.mcpConnected && (
-        <div
-          className="flex flex-wrap items-center justify-between gap-3 rounded-lg px-4 py-3 text-sm"
-          style={{
-            backgroundColor: 'var(--accent-tint)',
-            border: '1px solid color-mix(in oklch, var(--accent) 30%, transparent)',
-          }}
-        >
-          <div>
+        <div className="alert-banner alert-banner--info">
+          <div className="min-w-0 flex-1">
             <span className="font-semibold" style={{ color: 'var(--accent)' }}>
               {overview.connection.cliAvailable
                 ? 'Running in local t3 CLI bridge mode.'
                 : 'T3 Code is not connected yet.'}
             </span>{' '}
             <span style={{ color: 'var(--ink-secondary)' }}>
-              Link T3 Code MCP via OAuth 2.1 to unlock all repositories, live multi-repo threads, native T3 schedules, and remote server control.
+              Link T3 Code MCP via OAuth 2.1 to unlock all repositories, live multi-repo threads,
+              native T3 schedules, and remote server control.
             </span>
           </div>
           <button
@@ -126,193 +162,208 @@ export const FloorView: React.FC<FloorViewProps> = ({
             className="btn-primary shrink-0"
             onClick={() => onNavigate('connect')}
           >
-            Connect T3 Code <ArrowUpRight size={14} />
+            <span>Connect T3 Code</span>
+            <ArrowUpRight size={14} />
           </button>
         </div>
       )}
 
-      {/* Inline Factory Ledger Strip */}
-      <div
-        className="surface grid grid-cols-2 divide-y rounded-lg sm:grid-cols-5 sm:divide-x sm:divide-y-0"
-        style={{ borderColor: 'var(--border-hairline)' }}
-      >
-        {[
-          {
-            label: 'Active Workers',
-            value: overview.counts.activeJobs + overview.counts.activeT3Threads,
-            sub: `${overview.counts.activeJobs} factory, ${overview.counts.activeT3Threads} T3`,
-            action: () => onNavigate('jobs'),
-          },
-          {
-            label: 'Needs Input',
-            value: overview.counts.waitingJobs + overview.counts.waitingT3Threads,
-            sub: `${overview.counts.queuedJobs} queued`,
-            highlight: overview.counts.waitingJobs + overview.counts.waitingT3Threads > 0,
-            action: () => onNavigate('jobs'),
-          },
-          {
-            label: '24h Output',
-            value: overview.counts.succeededJobs24h,
-            sub: `${overview.counts.failedJobs24h} failed`,
-            action: () => onNavigate('jobs'),
-          },
-          {
-            label: 'Active Schedules',
-            value: overview.counts.enabledSchedulesCount,
-            sub: `${overview.schedules.length} total`,
-            action: () => onNavigate('schedules'),
-          },
-          {
-            label: 'Registered Repos',
-            value: overview.counts.reposCount,
-            sub: `${overview.counts.linkedEnvironmentsCount} linked hosts`,
-            action: () => onNavigate('repos'),
-          },
-        ].map((metric) => (
-          <button
-            key={metric.label}
-            type="button"
-            onClick={metric.action}
-            className="flex flex-col items-start px-4 py-3 text-left transition-colors"
-            style={{
-              backgroundColor: 'transparent',
-              borderColor: 'var(--border-hairline)',
-              cursor: 'pointer',
-            }}
-          >
-            <span className="text-[11px] font-medium uppercase tracking-wider" style={{ color: 'var(--ink-muted)' }}>
-              {metric.label}
-            </span>
-            <span
-              className="mt-1 font-mono-tabular text-2xl font-semibold leading-none"
-              style={{ color: metric.highlight ? 'var(--signal-warn)' : 'var(--ink-primary)' }}
+      {/* Precision Enterprise KPI Ledger */}
+      <section aria-label="Control plane metrics">
+        <div className="kpi-grid">
+          {kpiMetrics.map((metric) => (
+            <button
+              key={metric.label}
+              type="button"
+              onClick={metric.action}
+              className="kpi-card"
+              data-alert={metric.alert}
             >
-              {metric.value}
-            </span>
-            <span className="mt-1 text-[11.5px]" style={{ color: 'var(--ink-secondary)' }}>
-              {metric.sub}
-            </span>
-          </button>
-        ))}
-      </div>
+              <span className="kpi-card__label">{metric.label}</span>
+              <span className="kpi-card__value">{metric.value}</span>
+              <span className="kpi-card__sub">{metric.sub}</span>
+            </button>
+          ))}
+        </div>
+      </section>
 
-      {/* Inline Quick Dispatch Bar */}
-      <form onSubmit={handleDispatch} className="surface rounded-lg p-4">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Zap size={15} style={{ color: 'var(--accent)' }} />
-            <h2 className="text-sm font-semibold">Dispatch Factory Command</h2>
+      {/* Command Dispatch Workbench */}
+      <form onSubmit={handleDispatch} className="surface-elevated p-4 sm:p-5">
+        <div className="section-header mb-4">
+          <div className="flex min-w-0 items-center gap-2">
+            <Zap size={15} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+            <h2 className="section-header__title">Dispatch Factory Command</h2>
           </div>
-          <span className="font-mono-tabular text-[11.5px]" style={{ color: 'var(--ink-muted)' }}>
-            Concurrency cap {overview.config.maxConcurrency} workers
+          <span className="badge-mono">
+            {overview.config.maxConcurrency} workers max
           </span>
         </div>
 
-        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-          {overview.repos.length > 0 ? (
-            <select
-              className="input-field"
-              value={selectedRepoId}
-              onChange={(e) => setRepoRef(e.target.value)}
-              aria-label="Target repository"
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="min-w-0">
+            <label
+              htmlFor="floor-repo"
+              className="mb-1 block text-xs font-medium"
+              style={{ color: 'var(--ink-secondary)' }}
             >
-              {overview.repos.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.title}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <input
-              className="input-field font-mono-tabular"
-              value={customRepoPath}
-              onChange={(e) => setCustomRepoPath(e.target.value)}
-              placeholder="/abs/path/to/repo"
-              aria-label="Repository absolute path"
-            />
-          )}
-
-          <select
-            className="input-field"
-            value={blueprintId}
-            onChange={(e) => setBlueprintId(e.target.value)}
-            aria-label="Blueprint pipeline"
-          >
-            <option value="">Direct single run (no blueprint)</option>
-            {blueprints.map((bp) => (
-              <option key={bp.id} value={bp.id}>
-                {bp.name} ({bp.stages.length} stages)
-              </option>
-            ))}
-          </select>
-
-          <div className="flex items-center gap-2">
-            <label className="inline-flex items-center gap-1.5 text-xs whitespace-nowrap" style={{ color: 'var(--ink-secondary)' }}>
-              <input
-                type="checkbox"
-                checked={useWorktree}
-                onChange={(e) => setUseWorktree(e.target.checked)}
-              />
-              Worktree
+              Target Repository
             </label>
-            {useWorktree && (
+            {overview.repos.length > 0 ? (
+              <select
+                id="floor-repo"
+                className="select-field w-full"
+                value={selectedRepoId}
+                onChange={(e) => setRepoRef(e.target.value)}
+              >
+                {overview.repos.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.title}
+                  </option>
+                ))}
+              </select>
+            ) : (
               <input
+                id="floor-repo"
                 className="input-field w-full font-mono-tabular"
-                value={worktreeBase}
-                onChange={(e) => setWorktreeBase(e.target.value)}
-                placeholder="main"
+                value={customRepoPath}
+                onChange={(e) => setCustomRepoPath(e.target.value)}
+                placeholder="/abs/path/to/repo"
               />
             )}
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <select
-              className="input-field w-1/2"
-              value={providerId}
-              onChange={(e) => {
-                setProviderId(e.target.value);
-                setModelId('');
-              }}
-              aria-label="Provider"
+          <div className="min-w-0">
+            <label
+              htmlFor="floor-blueprint"
+              className="mb-1 block text-xs font-medium"
+              style={{ color: 'var(--ink-secondary)' }}
             >
-              <option value="">Default provider</option>
-              {activeProviders.map((p) => (
-                <option key={p.providerInstanceId} value={p.providerInstanceId}>
-                  {p.displayName}
-                </option>
-              ))}
-            </select>
+              Pipeline Blueprint
+            </label>
             <select
-              className="input-field w-1/2"
-              value={modelId}
-              onChange={(e) => setModelId(e.target.value)}
-              disabled={!selectedProvider}
-              aria-label="Model"
+              id="floor-blueprint"
+              className="select-field w-full"
+              value={blueprintId}
+              onChange={(e) => setBlueprintId(e.target.value)}
             >
-              <option value="">Default model</option>
-              {selectedProvider?.models.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label || m.id}
+              <option value="">Direct single run</option>
+              {blueprints.map((bp) => (
+                <option key={bp.id} value={bp.id}>
+                  {bp.name} ({bp.stages.length} stages)
                 </option>
               ))}
             </select>
           </div>
+
+          <div className="min-w-0">
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <label
+                htmlFor="floor-worktree-ref"
+                className="text-xs font-medium"
+                style={{ color: 'var(--ink-secondary)' }}
+              >
+                Git Isolation
+              </label>
+              <label
+                className="inline-flex cursor-pointer items-center gap-1.5 text-xs whitespace-nowrap"
+                style={{ color: 'var(--ink-secondary)' }}
+              >
+                <input
+                  type="checkbox"
+                  checked={useWorktree}
+                  onChange={(e) => setUseWorktree(e.target.checked)}
+                />
+                <span>Worktree</span>
+              </label>
+            </div>
+            <input
+              id="floor-worktree-ref"
+              className="input-field w-full font-mono-tabular"
+              value={worktreeBase}
+              onChange={(e) => setWorktreeBase(e.target.value)}
+              disabled={!useWorktree}
+              placeholder="main"
+            />
+          </div>
+
+          <div className="min-w-0">
+            <label
+              htmlFor="floor-provider"
+              className="mb-1 block text-xs font-medium"
+              style={{ color: 'var(--ink-secondary)' }}
+            >
+              Provider &amp; Model
+            </label>
+            <div className="grid grid-cols-2 gap-1.5">
+              <select
+                id="floor-provider"
+                className="select-field min-w-0 w-full"
+                value={providerId}
+                onChange={(e) => {
+                  setProviderId(e.target.value);
+                  setModelId('');
+                }}
+                aria-label="Provider"
+              >
+                <option value="">Default</option>
+                {activeProviders.map((p) => (
+                  <option key={p.providerInstanceId} value={p.providerInstanceId}>
+                    {p.displayName}
+                  </option>
+                ))}
+              </select>
+              <select
+                className="select-field min-w-0 w-full"
+                value={modelId}
+                onChange={(e) => setModelId(e.target.value)}
+                disabled={!selectedProvider}
+                aria-label="Model"
+              >
+                <option value="">Default</option>
+                {selectedProvider?.models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label || m.id}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
         </div>
 
-        <div className="mt-2.5 flex flex-col gap-2 sm:flex-row">
-          <input
-            className="input-field flex-1"
-            value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
-            placeholder="Describe the repo action, bug fix, refactor, or feature to dispatch to T3 Code..."
-          />
-          <button type="submit" className="btn-primary justify-center" disabled={dispatching || !prompt.trim()}>
-            <Send size={13} /> {dispatching ? 'Dispatching...' : 'Dispatch'}
-          </button>
+        <div className="mt-3">
+          <label
+            htmlFor="floor-prompt"
+            className="mb-1 block text-xs font-medium"
+            style={{ color: 'var(--ink-secondary)' }}
+          >
+            Task Instruction
+          </label>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <input
+              id="floor-prompt"
+              className="input-field min-w-0 flex-1"
+              value={prompt}
+              onChange={(e) => {
+                setPrompt(e.target.value);
+                if (dispatchError) setDispatchError(null);
+              }}
+              aria-invalid={dispatchError ? 'true' : undefined}
+              placeholder="Describe the repo action, bug fix, refactor, or feature to dispatch…"
+            />
+            <button
+              type="submit"
+              className="btn-primary shrink-0"
+              disabled={dispatching || !prompt.trim()}
+              data-loading={dispatching ? 'true' : undefined}
+            >
+              <Send size={13} />
+              <span>{dispatching ? 'Dispatching…' : 'Dispatch'}</span>
+            </button>
+          </div>
         </div>
 
         {dispatchError && (
-          <div className="mt-2 text-xs" style={{ color: 'var(--signal-err)' }}>
+          <div className="alert-banner alert-banner--error mt-3 text-xs" role="alert">
             {dispatchError}
           </div>
         )}
@@ -320,28 +371,35 @@ export const FloorView: React.FC<FloorViewProps> = ({
 
       {/* Human Attention Gates */}
       {(waitingJobs.length > 0 || waitingThreads.length > 0) && (
-        <div
-          className="rounded-lg p-4"
+        <section
+          aria-label="Waiting on human input"
+          className="surface p-4 space-y-2.5"
           style={{
             backgroundColor: 'var(--signal-warn-bg)',
-            border: '1px solid color-mix(in oklch, var(--signal-warn) 35%, transparent)',
+            borderColor: 'var(--signal-warn-border)',
           }}
         >
-          <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--signal-warn)' }}>
-            <AlertTriangle size={14} /> Waiting on Human Input
+          <div
+            className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider"
+            style={{ color: 'var(--signal-warn)' }}
+          >
+            <AlertTriangle size={14} />
+            <span>Waiting on Human Input ({waitingJobs.length + waitingThreads.length})</span>
           </div>
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             {waitingJobs.map((j) => (
               <div
                 key={j.id}
-                className="flex items-center justify-between gap-3 rounded px-3 py-2 text-sm"
-                style={{ backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-hairline)' }}
+                className="surface flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 text-sm"
               >
-                <div className="min-w-0">
-                  <span className="font-medium">{j.title}</span>{' '}
-                  <span className="text-xs" style={{ color: 'var(--ink-muted)' }}>
-                    in {j.repoName}
-                  </span>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-medium" style={{ color: 'var(--ink-primary)' }}>
+                    {j.title}
+                  </div>
+                  <div className="mt-0.5 flex items-center gap-2 text-xs" style={{ color: 'var(--ink-muted)' }}>
+                    <span>{j.repoName}</span>
+                    <span className="badge-mono">{j.id}</span>
+                  </div>
                 </div>
                 <button
                   type="button"
@@ -355,14 +413,15 @@ export const FloorView: React.FC<FloorViewProps> = ({
             {waitingThreads.map((t) => (
               <div
                 key={t.threadId}
-                className="flex items-center justify-between gap-3 rounded px-3 py-2 text-sm"
-                style={{ backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-hairline)' }}
+                className="surface flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 text-sm"
               >
-                <div className="min-w-0 truncate">
-                  <span className="font-medium">{t.title}</span>{' '}
-                  <span className="font-mono-tabular text-xs" style={{ color: 'var(--ink-muted)' }}>
-                    {t.projectName || t.threadId.slice(0, 10)}
-                  </span>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-medium" style={{ color: 'var(--ink-primary)' }}>
+                    {t.title}
+                  </div>
+                  <div className="mt-0.5 font-mono-tabular text-xs" style={{ color: 'var(--ink-muted)' }}>
+                    {t.projectName || t.threadId.slice(0, 12)}
+                  </div>
                 </div>
                 <button
                   type="button"
@@ -374,77 +433,94 @@ export const FloorView: React.FC<FloorViewProps> = ({
               </div>
             ))}
           </div>
-        </div>
+        </section>
       )}
 
-      {/* Main 2-column shop floor layout */}
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1.65fr)_minmax(290px,0.9fr)]">
+      {/* Operational Two-Column Split */}
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1.65fr)_minmax(290px,1fr)]">
         {/* Left: Active & Recent Runs */}
-        <div className="space-y-5 min-w-0">
-          {/* Factory Jobs section */}
-          <section className="surface overflow-hidden rounded-lg">
+        <div className="min-w-0 space-y-5">
+          {/* Recent Factory Jobs */}
+          <section className="surface-elevated overflow-hidden">
             <div
-              className="flex items-center justify-between px-4 py-3"
+              className="flex items-center justify-between gap-2 px-4 py-3"
               style={{ borderBottom: '1px solid var(--border-hairline)' }}
             >
-              <h3 className="text-sm font-semibold">Recent Factory Jobs</h3>
+              <div className="flex min-w-0 items-center gap-2">
+                <h3 className="font-display m-0 truncate text-sm font-semibold">
+                  Recent Factory Jobs
+                </h3>
+                <span className="badge-mono">{overview.jobs.length}</span>
+              </div>
               <button
                 type="button"
-                className="text-xs font-medium"
-                style={{ color: 'var(--accent)', background: 'none', border: 0, cursor: 'pointer' }}
+                className="btn-ghost text-xs"
+                style={{ color: 'var(--accent)' }}
                 onClick={() => onNavigate('jobs')}
               >
-                View all ({overview.jobs.length})
+                View all
               </button>
             </div>
+
             {overview.jobs.length === 0 ? (
-              <div className="px-4 py-8 text-center text-sm" style={{ color: 'var(--ink-muted)' }}>
-                No factory jobs dispatched yet. Use the dispatch bar above, the CLI, or MCP tools to enqueue repo work.
+              <div className="empty-state">
+                <span>
+                  No factory jobs dispatched yet. Use the command workbench above, the CLI, or MCP
+                  tools to enqueue repository work.
+                </span>
               </div>
             ) : (
-              <div className="divide-y" style={{ borderColor: 'var(--border-hairline)' }}>
-                {overview.jobs.slice(0, 8).map((job) => (
+              <div>
+                {overview.jobs.slice(0, 8).map((job, idx) => (
                   <button
                     key={job.id}
                     type="button"
                     onClick={() => onInspect({ kind: 'job', job })}
-                    className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors"
+                    className="flex w-full cursor-pointer items-start justify-between gap-3 bg-transparent px-4 py-3 text-left transition-colors hover:bg-[var(--bg-hover)]"
                     style={{
-                      backgroundColor: 'transparent',
-                      borderColor: 'var(--border-hairline)',
-                      cursor: 'pointer',
+                      border: 0,
+                      borderTop: idx > 0 ? '1px solid var(--border-hairline)' : undefined,
                     }}
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         <StatusPill status={job.status} compact />
-                        <span className="truncate text-sm font-medium" style={{ color: 'var(--ink-primary)' }}>
+                        <span
+                          className="truncate text-[13.5px] font-medium"
+                          style={{ color: 'var(--ink-primary)' }}
+                        >
                           {job.title}
                         </span>
                       </div>
                       <div
-                        className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs"
+                        className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs"
                         style={{ color: 'var(--ink-secondary)' }}
                       >
-                        <span>{job.repoName}</span>
+                        <span className="font-medium">{job.repoName}</span>
                         {job.stages.length > 1 && (
-                          <span className="font-mono-tabular">
+                          <span className="badge-mono">
                             stage {job.currentStageIndex + 1}/{job.stages.length}
                           </span>
                         )}
                         {job.branch && (
-                          <span className="inline-flex items-center gap-1 font-mono-tabular">
-                            <GitBranch size={11} /> {job.branch}
+                          <span className="inline-flex items-center gap-1 font-mono-tabular text-[11.5px]">
+                            <GitBranch size={11} style={{ color: 'var(--ink-muted)' }} />
+                            {job.branch}
                           </span>
                         )}
-                        <span className="font-mono-tabular" style={{ color: 'var(--ink-muted)' }}>
-                          via {job.source}
-                        </span>
+                        <span className="badge-mono">{job.source}</span>
                       </div>
                     </div>
-                    <div className="shrink-0 text-right font-mono-tabular text-xs" style={{ color: 'var(--ink-muted)' }}>
+                    <div
+                      className="shrink-0 text-right font-mono-tabular text-[11.5px]"
+                      style={{ color: 'var(--ink-muted)' }}
+                    >
                       <div>{formatRelativeTime(job.updatedAt)}</div>
-                      {job.startedAt && <div>{formatDuration(job.startedAt, job.completedAt)}</div>}
+                      {job.startedAt && (
+                        <div className="mt-0.5">
+                          {formatDuration(job.startedAt, job.completedAt)}
+                        </div>
+                      )}
                     </div>
                   </button>
                 ))}
@@ -452,61 +528,79 @@ export const FloorView: React.FC<FloorViewProps> = ({
             )}
           </section>
 
-          {/* Live T3 Code Threads across repos */}
-          <section className="surface overflow-hidden rounded-lg">
+          {/* Live T3 Code Threads */}
+          <section className="surface-elevated overflow-hidden">
             <div
-              className="flex items-center justify-between px-4 py-3"
+              className="flex items-center justify-between gap-2 px-4 py-3"
               style={{ borderBottom: '1px solid var(--border-hairline)' }}
             >
-              <div className="flex items-center gap-2">
-                <h3 className="text-sm font-semibold">Live T3 Code Threads</h3>
-                <span className="font-mono-tabular text-xs" style={{ color: 'var(--ink-muted)' }}>
-                  {overview.counts.activeT3Threads} active / {overview.counts.totalT3Threads} total
+              <div className="flex min-w-0 items-center gap-2">
+                <h3 className="font-display m-0 truncate text-sm font-semibold">
+                  Live T3 Code Threads
+                </h3>
+                <span className="badge-mono">
+                  {overview.counts.activeT3Threads} active / {overview.counts.totalT3Threads}
                 </span>
               </div>
               <button
                 type="button"
-                className="text-xs font-medium"
-                style={{ color: 'var(--accent)', background: 'none', border: 0, cursor: 'pointer' }}
+                className="btn-ghost text-xs"
+                style={{ color: 'var(--accent)' }}
                 onClick={() => onNavigate('jobs')}
               >
                 Inspect threads
               </button>
             </div>
+
             {overview.threads.length === 0 ? (
-              <div className="px-4 py-8 text-center text-sm" style={{ color: 'var(--ink-muted)' }}>
-                {overview.connection.mcpConnected
-                  ? 'No threads found.'
-                  : 'Register a local repo or connect T3 MCP OAuth to stream live T3 Code threads across all repositories.'}
+              <div className="empty-state">
+                <span>
+                  {overview.connection.mcpConnected
+                    ? 'No threads found across connected repositories.'
+                    : 'Register a local repository or connect T3 MCP OAuth to stream live T3 Code threads.'}
+                </span>
               </div>
             ) : (
-              <div className="divide-y" style={{ borderColor: 'var(--border-hairline)' }}>
-                {overview.threads.slice(0, 10).map((t) => (
+              <div>
+                {overview.threads.slice(0, 10).map((t, idx) => (
                   <button
                     key={t.threadId}
                     type="button"
                     onClick={() => onInspect({ kind: 'thread', thread: t })}
-                    className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left"
+                    className="flex w-full cursor-pointer items-start justify-between gap-3 bg-transparent px-4 py-2.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
                     style={{
-                      backgroundColor: 'transparent',
-                      borderColor: 'var(--border-hairline)',
-                      cursor: 'pointer',
+                      border: 0,
+                      borderTop: idx > 0 ? '1px solid var(--border-hairline)' : undefined,
                     }}
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
-                        <StatusPill status={t.waitingForInput ? 'waiting_input' : t.status} compact />
-                        <span className="truncate text-[13px] font-medium" style={{ color: 'var(--ink-primary)' }}>
+                        <StatusPill
+                          status={t.waitingForInput ? 'waiting_input' : t.status}
+                          compact
+                        />
+                        <span
+                          className="truncate text-[13px] font-medium"
+                          style={{ color: 'var(--ink-primary)' }}
+                        >
                           {t.title}
                         </span>
                       </div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-x-3 text-[11.5px]" style={{ color: 'var(--ink-muted)' }}>
+                      <div
+                        className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11.5px]"
+                        style={{ color: 'var(--ink-muted)' }}
+                      >
                         <span>{t.projectName || t.projectId?.slice(0, 10) || 'Scratch'}</span>
-                        {t.model && <span className="font-mono-tabular">{t.model}</span>}
-                        {t.creationSource && <span>source: {t.creationSource}</span>}
+                        {t.model && <span className="badge-mono">{t.model}</span>}
+                        {t.creationSource && (
+                          <span className="font-mono-tabular">{t.creationSource}</span>
+                        )}
                       </div>
                     </div>
-                    <span className="shrink-0 font-mono-tabular text-[11.5px]" style={{ color: 'var(--ink-muted)' }}>
+                    <span
+                      className="shrink-0 font-mono-tabular text-[11.5px]"
+                      style={{ color: 'var(--ink-muted)' }}
+                    >
                       {formatRelativeTime(t.updatedAt)}
                     </span>
                   </button>
@@ -516,54 +610,76 @@ export const FloorView: React.FC<FloorViewProps> = ({
           </section>
         </div>
 
-        {/* Right Rail: Upcoming Schedules + Live Audit Ledger */}
-        <div className="space-y-5 min-w-0">
-          <section className="surface overflow-hidden rounded-lg">
+        {/* Right Rail: Upcoming Schedules & Live Audit Ledger */}
+        <div className="min-w-0 space-y-5">
+          {/* Upcoming Schedules */}
+          <section className="surface-elevated overflow-hidden">
             <div
-              className="flex items-center justify-between px-4 py-3"
+              className="flex items-center justify-between gap-2 px-4 py-3"
               style={{ borderBottom: '1px solid var(--border-hairline)' }}
             >
-              <div className="flex items-center gap-1.5">
-                <Clock size={14} style={{ color: 'var(--ink-secondary)' }} />
-                <h3 className="text-sm font-semibold">Upcoming Schedules</h3>
+              <div className="flex min-w-0 items-center gap-2">
+                <Clock size={14} style={{ color: 'var(--ink-secondary)', flexShrink: 0 }} />
+                <h3 className="font-display m-0 truncate text-sm font-semibold">
+                  Upcoming Schedules
+                </h3>
               </div>
               <button
                 type="button"
-                className="text-xs font-medium"
-                style={{ color: 'var(--accent)', background: 'none', border: 0, cursor: 'pointer' }}
+                className="btn-ghost text-xs"
+                style={{ color: 'var(--accent)' }}
                 onClick={() => onNavigate('schedules')}
               >
                 Manage
               </button>
             </div>
+
             {upcomingSchedules.length === 0 ? (
-              <div className="px-4 py-6 text-center text-xs" style={{ color: 'var(--ink-muted)' }}>
-                No enabled recurring schedules yet.
+              <div className="empty-state py-7">
+                <span>No enabled recurring schedules yet.</span>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => onNavigate('schedules')}
+                >
+                  Create Schedule
+                </button>
               </div>
             ) : (
-              <div className="divide-y" style={{ borderColor: 'var(--border-hairline)' }}>
-                {upcomingSchedules.map((s) => (
+              <div>
+                {upcomingSchedules.map((s, idx) => (
                   <div
                     key={`${s.backend}:${s.id}`}
-                    className="flex items-center justify-between gap-2 px-4 py-2.5"
-                    style={{ borderColor: 'var(--border-hairline)' }}
+                    className="flex items-center justify-between gap-2.5 px-4 py-2.5"
+                    style={{
+                      borderTop: idx > 0 ? '1px solid var(--border-hairline)' : undefined,
+                    }}
                   >
-                    <div className="min-w-0">
-                      <div className="truncate text-[13px] font-medium">{s.title}</div>
-                      <div className="mt-0.5 flex items-center gap-2 text-[11.5px]" style={{ color: 'var(--ink-muted)' }}>
-                        <span className="font-mono-tabular">{describeTrigger(s.trigger)}</span>
-                        <span>·</span>
-                        <span className="font-mono-tabular">{formatRelativeTime(s.nextRunAt)}</span>
+                    <div className="min-w-0 flex-1">
+                      <div
+                        className="truncate text-[13px] font-medium"
+                        style={{ color: 'var(--ink-primary)' }}
+                      >
+                        {s.title}
+                      </div>
+                      <div
+                        className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono-tabular text-[11px]"
+                        style={{ color: 'var(--ink-muted)' }}
+                      >
+                        <span>{describeTrigger(s.trigger)}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{formatRelativeTime(s.nextRunAt)}</span>
                       </div>
                     </div>
                     <button
                       type="button"
-                      className="btn-secondary shrink-0"
+                      className="btn-secondary btn-icon"
                       disabled={triggeringSched === s.id}
                       onClick={() => void handleRunSchedule(s)}
-                      title="Run now"
+                      title="Run schedule now"
+                      aria-label={`Run ${s.title} now`}
                     >
-                      <Play size={11} />
+                      <Play size={12} />
                     </button>
                   </div>
                 ))}
@@ -571,51 +687,87 @@ export const FloorView: React.FC<FloorViewProps> = ({
             )}
           </section>
 
-          <section className="surface overflow-hidden rounded-lg">
+          {/* Factory Event Ledger */}
+          <section className="surface-elevated overflow-hidden">
             <div
-              className="flex items-center justify-between px-4 py-3"
+              className="flex items-center justify-between gap-2 px-4 py-3"
               style={{ borderBottom: '1px solid var(--border-hairline)' }}
             >
-              <h3 className="text-sm font-semibold">Factory Event Ledger</h3>
-              <span className="font-mono-tabular text-[11px]" style={{ color: 'var(--ink-muted)' }}>
-                live stream
-              </span>
+              <h3 className="font-display m-0 truncate text-sm font-semibold">
+                Factory Event Ledger
+              </h3>
+              <span className="badge-mono">live stream</span>
             </div>
+
             {overview.events.length === 0 ? (
-              <div className="px-4 py-6 text-center text-xs" style={{ color: 'var(--ink-muted)' }}>
-                Events will stream here as commands, schedules, and stages run.
+              <div className="empty-state py-7">
+                <span>Events stream here as commands, schedules, and stages execute.</span>
               </div>
             ) : (
-              <div className="max-h-96 divide-y overflow-y-auto" style={{ borderColor: 'var(--border-hairline)' }}>
-                {overview.events.slice(0, 20).map((ev) => (
-                  <div key={ev.id} className="px-4 py-2.5" style={{ borderColor: 'var(--border-hairline)' }}>
-                    <div className="flex items-center justify-between gap-2">
+              <div className="max-h-[420px] overflow-y-auto">
+                {overview.events.slice(0, 20).map((ev, idx) => {
+                  const dotColor =
+                    ev.severity === 'error'
+                      ? 'var(--signal-err)'
+                      : ev.severity === 'warn'
+                        ? 'var(--signal-warn)'
+                        : ev.severity === 'success'
+                          ? 'var(--signal-ok)'
+                          : 'var(--accent)';
+                  const titleColor =
+                    ev.severity === 'error'
+                      ? 'var(--signal-err)'
+                      : ev.severity === 'warn'
+                        ? 'var(--signal-warn)'
+                        : ev.severity === 'success'
+                          ? 'var(--signal-ok)'
+                          : 'var(--ink-primary)';
+
+                  return (
+                    <div
+                      key={ev.id}
+                      className="flex items-start gap-2.5 px-4 py-2.5"
+                      style={{
+                        borderTop: idx > 0 ? '1px solid var(--border-hairline)' : undefined,
+                      }}
+                    >
                       <span
-                        className="truncate text-xs font-medium"
+                        className="mt-1.5 shrink-0"
                         style={{
-                          color:
-                            ev.severity === 'error'
-                              ? 'var(--signal-err)'
-                              : ev.severity === 'warn'
-                                ? 'var(--signal-warn)'
-                                : ev.severity === 'success'
-                                  ? 'var(--signal-ok)'
-                                  : 'var(--ink-primary)',
+                          width: 6,
+                          height: 6,
+                          borderRadius: 'var(--radius-pill)',
+                          backgroundColor: dotColor,
                         }}
-                      >
-                        {ev.title}
-                      </span>
-                      <span className="shrink-0 font-mono-tabular text-[10.5px]" style={{ color: 'var(--ink-muted)' }}>
-                        {formatRelativeTime(ev.createdAt)}
-                      </span>
-                    </div>
-                    {ev.detail && (
-                      <div className="mt-0.5 truncate text-[11.5px]" style={{ color: 'var(--ink-muted)' }}>
-                        {ev.detail}
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <span
+                            className="truncate text-xs font-medium"
+                            style={{ color: titleColor }}
+                          >
+                            {ev.title}
+                          </span>
+                          <span
+                            className="shrink-0 font-mono-tabular text-[10.5px]"
+                            style={{ color: 'var(--ink-muted)' }}
+                          >
+                            {formatRelativeTime(ev.createdAt)}
+                          </span>
+                        </div>
+                        {ev.detail && (
+                          <div
+                            className="mt-0.5 truncate text-[11.5px]"
+                            style={{ color: 'var(--ink-muted)' }}
+                          >
+                            {ev.detail}
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
-                ))}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </section>
