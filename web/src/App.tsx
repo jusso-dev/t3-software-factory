@@ -463,7 +463,7 @@ export const App: React.FC = () => {
         ? 'connected'
         : 'queued';
 
-  const railContent = (
+  const renderRailContent = (showClose: boolean) => (
     <div className="flex h-full flex-col justify-between">
       <div>
         {/* Brand Header */}
@@ -502,7 +502,7 @@ export const App: React.FC = () => {
             </div>
           </div>
 
-          {mobileNavOpen && (
+          {showClose && (
             <button
               type="button"
               className="btn-ghost btn-icon md:hidden"
@@ -606,7 +606,7 @@ export const App: React.FC = () => {
     <div className="flex min-h-dvh">
       {/* Desktop Left Rail (248px) */}
       <aside className="app-rail sticky top-0 hidden h-dvh w-[248px] shrink-0 flex-col overflow-y-auto md:flex">
-        {railContent}
+        {renderRailContent(false)}
       </aside>
 
       {/* Mobile Slide-over Navigation Drawer (< 768px) */}
@@ -623,7 +623,7 @@ export const App: React.FC = () => {
             aria-label="Navigation menu"
             onClick={(e) => e.stopPropagation()}
           >
-            {railContent}
+            {renderRailContent(true)}
           </aside>
         </div>
       )}
