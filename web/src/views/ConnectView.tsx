@@ -322,9 +322,14 @@ t3-factory schedules create --title "Morning Health Sweep" --repo my-app \\
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <div className="flex max-w-full min-w-0 flex-wrap items-center gap-1.5">
             <span style={{ color: 'var(--ink-muted)' }}>Callback URI:</span>
-            <code className="badge-mono break-all">{callbackUri}</code>
+            <code
+              className="badge-mono max-w-full break-all"
+              style={{ whiteSpace: 'normal' }}
+            >
+              {callbackUri}
+            </code>
           </div>
           {overview.connection.lastCheckedAt && (
             <span className="font-mono-tabular text-[11px]" style={{ color: 'var(--ink-muted)' }}>
@@ -379,7 +384,7 @@ t3-factory schedules create --title "Morning Health Sweep" --repo my-app \\
               id="browser-bearer-token"
               type="password"
               autoComplete="off"
-              className="input-field font-mono-tabular min-w-[220px] flex-1"
+              className="input-field font-mono-tabular w-full min-w-0 sm:w-auto sm:min-w-[220px] sm:flex-1"
               value={browserToken}
               onChange={(e) => setBrowserToken(e.target.value)}
               placeholder="t3f_..."
@@ -673,7 +678,12 @@ t3-factory schedules create --title "Morning Health Sweep" --repo my-app \\
               CLI &amp; External Agent MCP Setup
             </h3>
           </div>
-          <span className="badge-mono">{origin}</span>
+          <span
+            className="badge-mono max-w-full break-all"
+            style={{ whiteSpace: 'normal' }}
+          >
+            {origin}
+          </span>
         </div>
 
         <div className="grid gap-4 lg:grid-cols-2">
