@@ -6,7 +6,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=/opt/t3-software-factory
-ExecStart=/usr/bin/env node /opt/t3-software-factory/dist/server/index.js
+ExecStart=/opt/t3-software-factory/bin/t3-factory serve
 Restart=on-failure
 RestartSec=3
 
@@ -20,6 +20,7 @@ Environment=T3_FACTORY_SERIALIZE_PER_REPO=true
 
 # Optional: uncomment and point to your Tailscale HTTPS URL for webhook/OAuth callbacks
 # Environment=T3_FACTORY_BASE_URL=https://t3-host.your-tailnet.ts.net:4377
+# Environment=T3_FACTORY_WEB_DIR=/opt/t3-software-factory/dist/web
 
 NoNewPrivileges=true
 PrivateTmp=true

@@ -4,11 +4,12 @@
 <dict>
   <key>Label</key>
   <string>com.t3factory.server</string>
+  <key>WorkingDirectory</key>
+  <string>/ABSOLUTE/PATH/TO/t3-software-factory</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/usr/bin/env</string>
-    <string>node</string>
-    <string>/ABSOLUTE/PATH/TO/t3-software-factory/dist/server/index.js</string>
+    <string>/ABSOLUTE/PATH/TO/t3-software-factory/bin/t3-factory</string>
+    <string>serve</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
