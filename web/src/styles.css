@@ -546,6 +546,12 @@
 
   @media (min-width: 48rem) {
     .kpi-grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+
+  @media (min-width: 72rem) {
+    .kpi-grid {
       grid-template-columns: repeat(5, minmax(0, 1fr));
     }
   }
@@ -584,6 +590,9 @@
   }
 
   .kpi-card__label {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
     font-size: 11px;
     font-weight: 600;
     text-transform: uppercase;
@@ -608,9 +617,11 @@
   }
 
   .kpi-card__sub {
+    max-width: 100%;
     margin-top: 5px;
     font-size: 12px;
     line-height: 1.3;
+    overflow-wrap: anywhere;
     color: var(--ink-secondary);
   }
 

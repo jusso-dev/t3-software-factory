@@ -145,7 +145,7 @@ export const FloorView: React.FC<FloorViewProps> = ({
     <div className="space-y-6">
       {/* OAuth hint strip when in CLI-only or disconnected mode */}
       {!overview.connection.mcpConnected && (
-        <div className="alert-banner alert-banner--info">
+        <div className="alert-banner alert-banner--info flex-col items-start sm:flex-row sm:items-center">
           <div className="min-w-0 flex-1">
             <span className="font-semibold" style={{ color: 'var(--accent)' }}>
               {overview.connection.cliAvailable

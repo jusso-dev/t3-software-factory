@@ -244,7 +244,7 @@ export const JobsView: React.FC<JobsViewProps> = ({
 
       {/* Segmented Switch + Search & Repo Filters */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="segmented-control" role="tablist" aria-label="Execution views">
+        <div className="segmented-control max-w-full" role="tablist" aria-label="Execution views">
           <button
             type="button"
             role="tab"
@@ -271,7 +271,7 @@ export const JobsView: React.FC<JobsViewProps> = ({
           </button>
         </div>
 
-        <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2 sm:flex-initial">
+        <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto sm:flex-initial sm:justify-end">
           <div className="relative min-w-0 flex-1 sm:w-60 sm:flex-none">
             <Search
               size={13}
@@ -299,7 +299,7 @@ export const JobsView: React.FC<JobsViewProps> = ({
             )}
           </div>
           <select
-            className="select-field min-w-0"
+            className="select-field min-w-0 max-w-full"
             value={repoFilter}
             onChange={(e) => setRepoFilter(e.target.value)}
             aria-label="Filter by repository"
