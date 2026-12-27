@@ -1,0 +1,17 @@
+[
+  {
+    "date": "2026-12-27",
+    "scope": "app",
+    "genre": "modern-minimal",
+    "macrostructure": "Workbench",
+    "theme": "Cobalt",
+    "designSystem": "design.md",
+    "enrichment": "none",
+    "axes": {
+      "paperBand": "light+dark",
+      "displayStyle": "grotesk-sans",
+      "accentHue": "cool"
+    },
+    "brief": "T3 Software Factory — enterprise multi-page control plane web UI"
+  }
+]
