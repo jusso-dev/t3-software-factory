@@ -95,6 +95,12 @@ func SetNullString() NullableString {
 	return NullableString{Set: true, Value: nil}
 }
 
+// IsZero reports whether the field was omitted, allowing Go 1.24's json `omitzero`
+// tag to omit unset NullableString fields while still serializing explicit null values.
+func (n NullableString) IsZero() bool {
+	return !n.Set
+}
+
 func (n *NullableString) UnmarshalJSON(data []byte) error {
 	n.Set = true
 	trimmed := bytes.TrimSpace(data)

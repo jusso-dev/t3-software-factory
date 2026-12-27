@@ -54,6 +54,59 @@ func TestNullableStringJSON(t *testing.T) {
 	}
 }
 
+func TestNullableStringOmitZeroMarshal(t *testing.T) {
+	// Unset NullableString fields must be omitted when marshaling DTOs with omitzero.
+	reqOmitted := DispatchJobRequest{
+		Prompt: "Fix tests",
+	}
+	rawOmitted, err := json.Marshal(reqOmitted)
+	if err != nil {
+		t.Fatalf("marshal omitted DispatchJobRequest: %v", err)
+	}
+	if string(rawOmitted) != `{"prompt":"Fix tests"}` {
+		t.Fatalf("expected unset worktreeBase omitted, got %s", rawOmitted)
+	}
+
+	// Explicit null must serialize as `"worktreeBase":null`.
+	reqNull := DispatchJobRequest{
+		Prompt:       "Fix tests",
+		WorktreeBase: SetNullString(),
+	}
+	rawNull, err := json.Marshal(reqNull)
+	if err != nil {
+		t.Fatalf("marshal null DispatchJobRequest: %v", err)
+	}
+	if string(rawNull) != `{"prompt":"Fix tests","worktreeBase":null}` {
+		t.Fatalf("expected explicit null worktreeBase, got %s", rawNull)
+	}
+
+	// Explicit string must serialize as `"worktreeBase":"main"`.
+	reqStr := DispatchJobRequest{
+		Prompt:       "Fix tests",
+		WorktreeBase: SetString("main"),
+	}
+	rawStr, err := json.Marshal(reqStr)
+	if err != nil {
+		t.Fatalf("marshal string DispatchJobRequest: %v", err)
+	}
+	if string(rawStr) != `{"prompt":"Fix tests","worktreeBase":"main"}` {
+		t.Fatalf("expected string worktreeBase, got %s", rawStr)
+	}
+
+	// UpdateScheduleRequest with mixed omitted, explicit null, and string fields.
+	patch := UpdateScheduleRequest{
+		BlueprintID:  SetNullString(),
+		WorktreeBase: SetString("origin/main"),
+	}
+	rawPatch, err := json.Marshal(patch)
+	if err != nil {
+		t.Fatalf("marshal UpdateScheduleRequest: %v", err)
+	}
+	if string(rawPatch) != `{"blueprintId":null,"worktreeBase":"origin/main"}` {
+		t.Fatalf("unexpected UpdateScheduleRequest marshal: %s", rawPatch)
+	}
+}
+
 func TestOverviewJSONFieldParity(t *testing.T) {
 	ov := FactoryOverview{
 		Connection: T3ConnectionStatus{

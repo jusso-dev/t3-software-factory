@@ -78,26 +78,39 @@ func IsLoopbackHost(host string) bool {
 	return h == "127.0.0.1" || h == "localhost" || h == "::1" || h == "[::1]"
 }
 
-// DiscoverWebDistDir searches for a directory containing index.html for the built web UI.
+// DiscoverWebDistDir searches for a built web UI directory containing index.html,
+// prioritizing built dist/web and web/dist directories over exeDir/web and skipping
+// unbuilt Vite source roots containing src/main.tsx.
 func DiscoverWebDistDir(explicit string) string {
+	exeDir := ""
+	if exe, err := os.Executable(); err == nil {
+		exeDir = filepath.Dir(exe)
+	}
+	cwd, _ := os.Getwd()
+	return discoverWebDistDir(explicit, exeDir, cwd)
+}
+
+func discoverWebDistDir(explicit, exeDir, cwd string) string {
 	candidates := make([]string, 0, 8)
 	if trimmed := strings.TrimSpace(explicit); trimmed != "" {
 		candidates = append(candidates, trimmed)
 	}
-	if exe, err := os.Executable(); err == nil {
-		exeDir := filepath.Dir(exe)
+	if exeDir != "" {
 		candidates = append(candidates,
-			filepath.Join(exeDir, "web"),
-			filepath.Join(exeDir, "..", "web"),
 			filepath.Join(exeDir, "dist", "web"),
+			filepath.Join(exeDir, "web", "dist"),
 			filepath.Join(exeDir, "..", "dist", "web"),
+			filepath.Join(exeDir, "..", "web", "dist"),
 		)
 	}
-	if cwd, err := os.Getwd(); err == nil {
+	if cwd != "" {
 		candidates = append(candidates,
 			filepath.Join(cwd, "dist", "web"),
 			filepath.Join(cwd, "web", "dist"),
 		)
+	}
+	if exeDir != "" {
+		candidates = append(candidates, filepath.Join(exeDir, "web"))
 	}
 
 	for _, dir := range candidates {
@@ -105,11 +118,23 @@ func DiscoverWebDistDir(explicit string) string {
 		if err != nil {
 			continue
 		}
-		if info, err := os.Stat(filepath.Join(abs, "index.html")); err == nil && !info.IsDir() {
+		if isBuiltWebDistDir(abs) {
 			return abs
 		}
 	}
 	return ""
+}
+
+func isBuiltWebDistDir(abs string) bool {
+	info, err := os.Stat(filepath.Join(abs, "index.html"))
+	if err != nil || info.IsDir() {
+		return false
+	}
+	// Skip unbuilt Vite source directories (e.g. repo root's web/ containing src/main.tsx).
+	if _, err := os.Stat(filepath.Join(abs, "src", "main.tsx")); err == nil {
+		return false
+	}
+	return true
 }
 
 // LoadRuntimeConfig reads process environment variables, ensures FactoryHome exists (0700),
