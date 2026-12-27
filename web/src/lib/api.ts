@@ -15,25 +15,330 @@ import type {
 } from '@shared/types';
 
 const TOKEN_STORAGE_KEY = 't3_factory_api_token';
+const tokenListeners = new Set<() => void>();
 
 export function getStoredToken(): string {
   try {
-    return localStorage.getItem(TOKEN_STORAGE_KEY) || '';
+    return (localStorage.getItem(TOKEN_STORAGE_KEY) || '').trim();
   } catch {
     return '';
   }
 }
 
 export function setStoredToken(token: string): void {
+  const normalized = token.trim();
   try {
-    if (token.trim()) {
-      localStorage.setItem(TOKEN_STORAGE_KEY, token.trim());
+    if (normalized) {
+      localStorage.setItem(TOKEN_STORAGE_KEY, normalized);
     } else {
       localStorage.removeItem(TOKEN_STORAGE_KEY);
     }
   } catch {
     // Ignore storage failures
   }
+  for (const listener of tokenListeners) {
+    try {
+      listener();
+    } catch {
+      // Ignore subscriber errors
+    }
+  }
+}
+
+export function onStoredTokenChange(listener: () => void): () => void {
+  tokenListeners.add(listener);
+  const handleStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key === TOKEN_STORAGE_KEY) {
+      listener();
+    }
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('storage', handleStorage);
+  }
+  return () => {
+    tokenListeners.delete(listener);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('storage', handleStorage);
+    }
+  };
+}
+
+export interface SSEFrame {
+  event: string;
+  data: string;
+  id?: string;
+}
+
+export interface SSEParser {
+  feed(chunk: string): void;
+  flush(): void;
+}
+
+export function createSSEParser(onFrame: (frame: SSEFrame) => void): SSEParser {
+  let buffer = '';
+  let eventName = '';
+  let dataLines: string[] = [];
+  let lastEventId: string | undefined;
+
+  const dispatch = () => {
+    if (dataLines.length === 0) {
+      eventName = '';
+      return;
+    }
+    const frame: SSEFrame = {
+      event: eventName || 'message',
+      data: dataLines.join('\n'),
+      ...(lastEventId !== undefined ? { id: lastEventId } : {}),
+    };
+    eventName = '';
+    dataLines = [];
+    onFrame(frame);
+  };
+
+  const processLine = (line: string) => {
+    if (line === '') {
+      dispatch();
+      return;
+    }
+    if (line.startsWith(':')) {
+      return;
+    }
+
+    const colonIdx = line.indexOf(':');
+    let field: string;
+    let value: string;
+    if (colonIdx === -1) {
+      field = line;
+      value = '';
+    } else {
+      field = line.slice(0, colonIdx);
+      value = line.slice(colonIdx + 1);
+      if (value.startsWith(' ')) {
+        value = value.slice(1);
+      }
+    }
+
+    switch (field) {
+      case 'event':
+        eventName = value;
+        break;
+      case 'data':
+        dataLines.push(value);
+        break;
+      case 'id':
+        if (!value.includes('\0')) {
+          lastEventId = value;
+        }
+        break;
+      default:
+        break;
+    }
+  };
+
+  const drain = (isFlush: boolean) => {
+    let pos = 0;
+    while (pos < buffer.length) {
+      let nlIdx = -1;
+      let sepLen = 1;
+      for (let i = pos; i < buffer.length; i++) {
+        const ch = buffer.charCodeAt(i);
+        if (ch === 10 /* \n */) {
+          nlIdx = i;
+          sepLen = 1;
+          break;
+        }
+        if (ch === 13 /* \r */) {
+          if (i + 1 === buffer.length && !isFlush) {
+            // Defer trailing CR until next chunk so CRLF pairs split across chunks stay intact
+            nlIdx = -1;
+            break;
+          }
+          nlIdx = i;
+          sepLen = i + 1 < buffer.length && buffer.charCodeAt(i + 1) === 10 ? 2 : 1;
+          break;
+        }
+      }
+      if (nlIdx === -1) {
+        break;
+      }
+      const line = buffer.slice(pos, nlIdx);
+      pos = nlIdx + sepLen;
+      processLine(line);
+    }
+    buffer = buffer.slice(pos);
+  };
+
+  return {
+    feed(chunk: string) {
+      if (!chunk) return;
+      buffer += chunk;
+      drain(false);
+    },
+    flush() {
+      if (buffer.length > 0) {
+        drain(true);
+      }
+      buffer = '';
+      eventName = '';
+      dataLines = [];
+    },
+  };
+}
+
+export interface EventStreamHandlers {
+  onFrame: (frame: SSEFrame) => void;
+  onDisconnected?: () => void;
+  url?: string;
+  fetchImpl?: typeof fetch;
+  getToken?: () => string;
+  initialRetryDelayMs?: number;
+  maxRetryDelayMs?: number;
+}
+
+export function subscribeEventStream(handlers: EventStreamHandlers): { close: () => void } {
+  const url = handlers.url ?? '/api/events/stream';
+  const fetchFn = handlers.fetchImpl ?? fetch;
+  const readToken = handlers.getToken ?? getStoredToken;
+  const initialDelayMs = handlers.initialRetryDelayMs ?? 1_000;
+  const maxDelayMs = handlers.maxRetryDelayMs ?? 30_000;
+
+  let closed = false;
+  let activeController: AbortController | null = null;
+  let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let attempt = 0;
+
+  const clearRetryTimer = () => {
+    if (retryTimer !== null) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+  };
+
+  const scheduleReconnect = () => {
+    if (closed) return;
+    clearRetryTimer();
+    const delay = Math.min(maxDelayMs, initialDelayMs * 2 ** Math.min(attempt, 10));
+    attempt = Math.min(attempt + 1, 10);
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      if (!closed) {
+        void connect();
+      }
+    }, delay);
+  };
+
+  const connect = async () => {
+    if (closed) return;
+
+    const controller = new AbortController();
+    activeController = controller;
+
+    const token = readToken();
+    const headers: Record<string, string> = {
+      Accept: 'text/event-stream',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    };
+
+    let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+
+    try {
+      const resp = await fetchFn(url, {
+        method: 'GET',
+        headers,
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+
+      if (closed || controller.signal.aborted) {
+        void resp.body?.cancel().catch(() => {});
+        return;
+      }
+
+      if (resp.status === 401 || resp.status === 403) {
+        void resp.body?.cancel().catch(() => {});
+        handlers.onDisconnected?.();
+        return;
+      }
+
+      const contentType = resp.headers.get('content-type') || '';
+      if (!resp.ok || !resp.body || !contentType.toLowerCase().includes('text/event-stream')) {
+        void resp.body?.cancel().catch(() => {});
+        handlers.onDisconnected?.();
+        scheduleReconnect();
+        return;
+      }
+
+      const decoder = new TextDecoder('utf-8');
+      const parser = createSSEParser((frame) => {
+        if (closed || controller.signal.aborted) return;
+        attempt = 0;
+        handlers.onFrame(frame);
+      });
+
+      reader = resp.body.getReader();
+      activeReader = reader;
+
+      while (!closed && !controller.signal.aborted) {
+        const { value, done } = await reader.read();
+        if (done) {
+          const tail = decoder.decode();
+          if (tail) {
+            parser.feed(tail);
+          }
+          parser.flush();
+          break;
+        }
+        if (value) {
+          parser.feed(decoder.decode(value, { stream: true }));
+        }
+      }
+
+      if (!closed && !controller.signal.aborted) {
+        handlers.onDisconnected?.();
+        scheduleReconnect();
+      }
+    } catch {
+      if (closed || controller.signal.aborted) {
+        return;
+      }
+      handlers.onDisconnected?.();
+      scheduleReconnect();
+    } finally {
+      if (activeReader === reader) {
+        activeReader = null;
+      }
+      if (reader) {
+        try {
+          reader.releaseLock();
+        } catch {
+          // Ignore lock release errors
+        }
+      }
+      if (activeController === controller) {
+        activeController = null;
+      }
+    }
+  };
+
+  void connect();
+
+  return {
+    close() {
+      closed = true;
+      clearRetryTimer();
+      const readerToCancel = activeReader;
+      activeReader = null;
+      const controllerToAbort = activeController;
+      activeController = null;
+      if (controllerToAbort) {
+        controllerToAbort.abort();
+      }
+      if (readerToCancel) {
+        void readerToCancel.cancel().catch(() => {});
+      }
+    },
+  };
 }
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {

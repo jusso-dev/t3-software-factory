@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   CalendarClock,
@@ -18,7 +18,7 @@ import type {
 } from '@shared/types';
 import { InspectorDrawer, type InspectorTarget } from './components/InspectorDrawer';
 import { StatusPill } from './components/StatusPill';
-import { api } from './lib/api';
+import { api, getStoredToken, onStoredTokenChange, subscribeEventStream } from './lib/api';
 import { BlueprintsView } from './views/BlueprintsView';
 import { ConnectView } from './views/ConnectView';
 import { FloorView } from './views/FloorView';
@@ -57,6 +57,8 @@ export const App: React.FC = () => {
   const [loadingCaps, setLoadingCaps] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sseLive, setSseLive] = useState(false);
+  const [tokenRevision, setTokenRevision] = useState(0);
+  const lastTokenRef = useRef<string>(getStoredToken());
   const [inspector, setInspector] = useState<InspectorTarget | null>(null);
 
   useEffect(() => {
@@ -69,6 +71,11 @@ export const App: React.FC = () => {
   }, [theme]);
 
   const loadAll = useCallback(async () => {
+    const currentToken = getStoredToken();
+    if (currentToken !== lastTokenRef.current) {
+      lastTokenRef.current = currentToken;
+      setTokenRevision((rev) => rev + 1);
+    }
     try {
       const [ov, bp] = await Promise.all([api.getOverview(), api.listBlueprints()]);
       setOverview(ov);
@@ -103,23 +110,41 @@ export const App: React.FC = () => {
     return () => clearInterval(poll);
   }, [loadAll, loadCapabilities]);
 
-  // Live SSE updates
+  // Track Factory API token changes (ConnectView Apply Token or cross-tab localStorage updates)
   useEffect(() => {
-    let es: EventSource | null = null;
-    try {
-      es = new EventSource('/api/events/stream');
-      es.addEventListener('connected', () => setSseLive(true));
-      es.addEventListener('job', () => void loadAll());
-      es.addEventListener('schedule', () => void loadAll());
-      es.addEventListener('event', () => void loadAll());
-      es.onerror = () => setSseLive(false);
-    } catch {
-      setSseLive(false);
-    }
+    return onStoredTokenChange(() => {
+      lastTokenRef.current = getStoredToken();
+      setTokenRevision((rev) => rev + 1);
+    });
+  }, []);
+
+  // Live authenticated SSE updates
+  useEffect(() => {
+    setSseLive(false);
+    const stream = subscribeEventStream({
+      onFrame: (frame) => {
+        switch (frame.event) {
+          case 'connected':
+            setSseLive(true);
+            break;
+          case 'job':
+          case 'schedule':
+          case 'event':
+            void loadAll();
+            break;
+          case 'heartbeat':
+            break;
+          default:
+            break;
+        }
+      },
+      onDisconnected: () => setSseLive(false),
+    });
+
     return () => {
-      es?.close();
+      stream.close();
     };
-  }, [loadAll]);
+  }, [loadAll, tokenRevision]);
 
   const navigate = (next: string) => {
     if (NAV_ITEMS.some((n) => n.id === next)) {
