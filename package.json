@@ -5,19 +5,19 @@
   "type": "module",
   "description": "Control plane, web UI, CLI, MCP server, and agent skill turning hosted T3 Code into an autonomous software factory.",
   "bin": {
-    "t3-factory": "./dist/cli/index.js"
+    "t3-factory": "./bin/t3-factory"
   },
   "scripts": {
-    "dev": "concurrently -k -n server,web -c cyan,yellow \"tsx watch server/index.ts\" \"vite\"",
-    "dev:server": "tsx watch server/index.ts",
+    "dev": "concurrently -k -n server,web -c cyan,yellow \"go run ./cmd/t3-factory serve\" \"vite\"",
+    "dev:server": "go run ./cmd/t3-factory serve",
     "dev:web": "vite",
-    "build": "npm run build:web && npm run build:server",
+    "build": "pnpm run build:web && pnpm run build:server",
     "build:web": "vite build",
-    "build:server": "tsc -p tsconfig.server.json && chmod +x dist/cli/index.js",
-    "start": "node dist/server/index.js",
-    "cli": "tsx cli/index.ts",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.server.json",
-    "test": "node --test tests/*.test.mjs"
+    "build:server": "mkdir -p bin && go build -ldflags=\"-s -w\" -o bin/t3-factory ./cmd/t3-factory",
+    "start": "./bin/t3-factory serve",
+    "cli": "./bin/t3-factory",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "go test -race ./... && node --test tests/*.test.mjs"
   },
   "dependencies": {
     "@hono/node-server": "^1.14.1",

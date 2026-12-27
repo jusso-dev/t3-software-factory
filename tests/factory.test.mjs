@@ -5,85 +5,119 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import test from 'node:test';
-import { serve } from '@hono/node-server';
 
-import { computeNextCronDate, computeNextRunAt, describeTrigger } from '../dist/shared/cron.js';
-import { FactoryDatabase } from '../dist/server/db.js';
-import { FactoryEventBus } from '../dist/server/factory/event-bus.js';
-import { FactoryEngine } from '../dist/server/factory/engine.js';
-import { createFactoryApp } from '../dist/server/app.js';
-import { T3CliAdapter } from '../dist/server/t3/cli-adapter.js';
-import { HybridT3Bridge } from '../dist/server/t3/hybrid-bridge.js';
-import { T3McpClient } from '../dist/server/t3/mcp-client.js';
+const BINARY_PATH = path.resolve('bin/t3-factory');
 
-test('cron parser computes accurate next run dates', () => {
-  const base = new Date('2026-12-27T06:30:00.000Z');
-  const next = computeNextCronDate('0 7 * * *', base);
-  assert.ok(next, 'expected a next date');
-  assert.equal(next.getMinutes(), 0);
-  assert.equal(next.getHours(), 7);
+function startGoFactoryServer({ tmpDir, adminToken }) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(BINARY_PATH, ['serve', '--host', '127.0.0.1', '--port', '0'], {
+      env: {
+        ...process.env,
+        T3_FACTORY_HOST: '127.0.0.1',
+        T3_FACTORY_HOME: tmpDir,
+        T3_FACTORY_DB_PATH: path.join(tmpDir, 'factory.db'),
+        T3_CODE_URL: 'http://127.0.0.1:3773',
+        T3_BIN: '/nonexistent-t3-bin-for-isolated-test',
+        T3_FACTORY_MAX_CONCURRENCY: '2',
+        T3_FACTORY_SERIALIZE_PER_REPO: 'true',
+        T3_FACTORY_POLL_INTERVAL_MS: '60000',
+        T3_FACTORY_REQUIRE_AUTH: 'true',
+        T3_FACTORY_ALLOW_LOCALHOST_UI: 'false',
+        T3_FACTORY_BOOTSTRAP_ADMIN_KEY: adminToken,
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
 
-  const every15 = computeNextCronDate('*/15 * * * *', new Date('2026-12-27T06:02:00.000Z'));
-  assert.ok(every15);
-  assert.equal(every15.getMinutes(), 15);
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
 
-  const intervalIso = computeNextRunAt({ type: 'interval', everyMs: 120_000 }, base);
-  assert.ok(intervalIso);
-  assert.equal(Date.parse(intervalIso) - base.getTime(), 120_000);
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        child.kill('SIGKILL');
+        reject(new Error(`Timed out waiting for Go server to start.\nstdout:\n${stdout}\nstderr:\n${stderr}`));
+      }
+    }, 15_000);
 
-  assert.match(describeTrigger({ type: 'cron', expression: '0 7 * * 1-5' }), /0 7 \* \* 1-5/);
-});
+    const checkListening = (chunk) => {
+      stdout += chunk.toString();
+      const match = stdout.match(/T3 Software Factory listening on (http:\/\/127\.0\.0\.1:\d+)/);
+      if (match && !settled) {
+        settled = true;
+        clearTimeout(timer);
+        resolve({ child, baseUrl: match[1] });
+      }
+    };
 
-test('full Factory HTTP API, auth roles, HMAC webhooks, MCP endpoint, and CLI stdio bridge', async () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 't3-factory-test-'));
-  const dbPath = path.join(tmpDir, 'factory.db');
-  const oauthPath = path.join(tmpDir, 't3-oauth.json');
+    child.stdout.on('data', checkListening);
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk.toString();
+    });
+    child.on('error', (err) => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      }
+    });
+    child.on('exit', (code, signal) => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        reject(new Error(`Go server exited early (code=${code}, signal=${signal}).\nstdout:\n${stdout}\nstderr:\n${stderr}`));
+      }
+    });
+  });
+}
 
-  const config = {
-    port: 0,
-    host: '127.0.0.1',
-    factoryHome: tmpDir,
-    dbPath,
-    oauthStatePath: oauthPath,
-    factoryBaseUrl: 'http://127.0.0.1:0',
-    initialT3BaseUrl: 'http://127.0.0.1:3773',
-    t3Bin: '/nonexistent-t3-bin-for-isolated-test',
-    t3BaseDir: null,
-    defaultMaxConcurrency: 2,
-    defaultSerializePerRepo: true,
-    defaultPollIntervalMs: 60_000,
-    requireAuth: true,
-    allowLocalhostUiWithoutAuth: false,
-  };
+async function stopProcess(child) {
+  if (!child || child.exitCode !== null) return;
+  await new Promise((resolve) => {
+    const force = setTimeout(() => {
+      child.kill('SIGKILL');
+      resolve();
+    }, 5000);
+    child.once('exit', () => {
+      clearTimeout(force);
+      resolve();
+    });
+    child.kill('SIGTERM');
+  });
+}
 
-  const db = new FactoryDatabase(dbPath);
-  const mcpClient = new T3McpClient(oauthPath);
-  const cliAdapter = new T3CliAdapter(config.t3Bin, null);
-  const bridge = new HybridT3Bridge(mcpClient, cliAdapter, db);
-  const bus = new FactoryEventBus();
-  const engine = new FactoryEngine(db, bridge, bus, config);
+test('full Factory HTTP API, auth roles, HMAC webhooks, schedules/cron, MCP endpoint, and CLI stdio bridge (Go binary)', async () => {
+  assert.ok(fs.existsSync(BINARY_PATH), `Expected compiled Go binary at ${BINARY_PATH} (run \`make build-go\` first)`);
 
-  const { plaintextToken: adminToken } = db.createApiKey('test-admin', 'admin');
-  const { plaintextToken: operatorToken } = db.createApiKey('test-operator', 'operator');
-  const { plaintextToken: readerToken } = db.createApiKey('test-reader', 'reader');
-
-  const app = createFactoryApp({ config, db, bridge, engine, bus });
-  const server = serve({ fetch: app.fetch, hostname: '127.0.0.1', port: 0 });
-
-  await new Promise((resolve) => server.once('listening', resolve));
-  const address = server.address();
-  assert.ok(address && typeof address === 'object');
-  const baseUrl = `http://127.0.0.1:${address.port}`;
-  config.factoryBaseUrl = baseUrl;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 't3-factory-go-test-'));
+  const adminToken = `t3f_${crypto.randomBytes(24).toString('base64url')}`;
+  const { child: serverProc, baseUrl } = await startGoFactoryServer({ tmpDir, adminToken });
 
   try {
     // 1. Health check is public
     const health = await fetch(`${baseUrl}/health`).then((r) => r.json());
     assert.equal(health.ok, true);
+    assert.equal(health.service, 't3-software-factory');
 
     // 2. Unauthenticated API call is rejected when requireAuth=true
     const unauth = await fetch(`${baseUrl}/api/blueprints`);
     assert.equal(unauth.status, 401);
+
+    // Mint operator and reader keys using the bootstrap admin key
+    const mintKey = async (label, role) => {
+      const resp = await fetch(`${baseUrl}/api/keys`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${adminToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ label, role }),
+      });
+      assert.equal(resp.status, 201);
+      return resp.json();
+    };
+    const { plaintextToken: operatorToken } = await mintKey('test-operator', 'operator');
+    const { plaintextToken: readerToken } = await mintKey('test-reader', 'reader');
 
     // 3. Reader key can read blueprints but cannot mutate
     const bpResp = await fetch(`${baseUrl}/api/blueprints`, {
@@ -129,6 +163,13 @@ test('full Factory HTTP API, auth roles, HMAC webhooks, MCP endpoint, and CLI st
     });
     assert.equal(adminKeyAttempt.status, 201);
 
+    // Built-in blueprints cannot be deleted
+    const deleteBuiltin = await fetch(`${baseUrl}/api/blueprints/feature-to-pr`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${operatorToken}` },
+    });
+    assert.equal(deleteBuiltin.status, 400);
+
     // Reader cannot invoke mutating MCP tools
     const readerMcpWrite = await fetch(`${baseUrl}/mcp`, {
       method: 'POST',
@@ -149,7 +190,27 @@ test('full Factory HTTP API, auth roles, HMAC webhooks, MCP endpoint, and CLI st
     });
     assert.equal(readerMcpWrite.status, 403);
 
-    // 4. Operator creates a webhook schedule and tests HMAC verification
+    // 4. Cron & interval schedule nextRunAt computation via Go engine
+    const cronSchedResp = await fetch(`${baseUrl}/api/schedules`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${operatorToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        backend: 'factory',
+        title: 'Weekday Cron Check',
+        repoName: 'demo-repo',
+        prompt: 'Check status',
+        trigger: { type: 'cron', expression: '*/15 * * * *' },
+      }),
+    });
+    assert.equal(cronSchedResp.status, 201);
+    const cronSchedData = await cronSchedResp.json();
+    assert.ok(cronSchedData.schedule.nextRunAt, 'cron schedule should have computed nextRunAt');
+    assert.equal(new Date(cronSchedData.schedule.nextRunAt).getUTCMinutes() % 15, 0);
+
+    // 5. Operator creates a webhook schedule and tests HMAC verification
     const whCreateResp = await fetch(`${baseUrl}/api/schedules`, {
       method: 'POST',
       headers: {
@@ -191,7 +252,7 @@ test('full Factory HTTP API, auth roles, HMAC webhooks, MCP endpoint, and CLI st
     assert.equal(goodSigJson.ok, true);
     assert.ok(goodSigJson.jobId.startsWith('job_'));
 
-    // 5. Streamable HTTP MCP endpoint (/mcp) handles initialize, tools/list, and tools/call
+    // 6. Streamable HTTP MCP endpoint (/mcp) handles initialize, tools/list, and tools/call
     const mcpCall = async (method, params, id) => {
       const resp = await fetch(`${baseUrl}/mcp`, {
         method: 'POST',
@@ -243,9 +304,9 @@ test('full Factory HTTP API, auth roles, HMAC webhooks, MCP endpoint, and CLI st
     const createdSched = JSON.parse(schedTool.result.content[0].text);
     assert.equal(createdSched.schedule.title, 'MCP Scheduled Sweep');
 
-    // 6. Test `t3-factory mcp` stdio bridge piping JSON-RPC to the hosted server
+    // 7. Test `t3-factory mcp` Go stdio bridge piping JSON-RPC to the hosted Go server
     const stdioResult = await new Promise((resolve, reject) => {
-      const child = spawn(process.execPath, [path.resolve('dist/cli/index.js'), 'mcp'], {
+      const child = spawn(BINARY_PATH, ['mcp'], {
         env: {
           ...process.env,
           T3_FACTORY_URL: baseUrl,
@@ -275,9 +336,7 @@ test('full Factory HTTP API, auth roles, HMAC webhooks, MCP endpoint, and CLI st
     assert.equal(stdioResult.id, 99);
     assert.ok(stdioResult.result.tools.length >= 20);
   } finally {
-    engine.stop();
-    server.close();
-    db.close();
+    await stopProcess(serverProc);
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

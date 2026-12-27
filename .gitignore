@@ -1,8 +1,8 @@
 node_modules/
 dist/
 bin/
-t3-factory
-t3-factory-server
+/t3-factory
+/t3-factory-server
 *.test
 .t3-factory/
 *.db

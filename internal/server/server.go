@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"html"
 	"io"
-	"log"
 	"net"
 	"net/http"
 	"os"
@@ -975,7 +974,7 @@ func ListenAndServe(
 			return fmt.Errorf("import bootstrap admin API key: %w", err)
 		}
 		if created && summary != nil {
-			log.Printf("Imported bootstrap admin API key (id=%s, prefix=%s...)", summary.ID, summary.Prefix)
+			fmt.Printf("Imported bootstrap admin API key (id=%s, prefix=%s...)\n", summary.ID, summary.Prefix)
 		}
 	} else if cfg.RequireAuth && !cfg.AllowLocalhostUIWithoutAuth {
 		res, created, err := store.EnsureBootstrapAdminKey("bootstrap-admin")
@@ -983,7 +982,7 @@ func ListenAndServe(
 			return fmt.Errorf("ensure bootstrap admin API key: %w", err)
 		}
 		if created && res != nil {
-			log.Printf("Created bootstrap admin API key (id=%s, prefix=%s...): %s", res.Key.ID, res.Key.Prefix, res.PlaintextToken)
+			fmt.Printf("Created bootstrap admin API key (id=%s, prefix=%s...): %s\n", res.Key.ID, res.Key.Prefix, res.PlaintextToken)
 		}
 	}
 
@@ -1019,10 +1018,10 @@ func ListenAndServe(
 	if displayHost == "" || displayHost == "::" || displayHost == "0.0.0.0" {
 		displayHost = "127.0.0.1"
 	}
-	log.Printf("T3 Software Factory listening on http://%s:%d", displayHost, boundPort)
-	log.Printf("  Web UI & API: http://%s:%d/", displayHost, boundPort)
-	log.Printf("  Factory MCP:  http://%s:%d/mcp", displayHost, boundPort)
-	log.Printf("  State dir:    %s", cfg.FactoryHome)
+	fmt.Printf("T3 Software Factory listening on http://%s:%d\n", displayHost, boundPort)
+	fmt.Printf("  Web UI & API: http://%s:%d/\n", displayHost, boundPort)
+	fmt.Printf("  Factory MCP:  http://%s:%d/mcp\n", displayHost, boundPort)
+	fmt.Printf("  State dir:    %s\n", cfg.FactoryHome)
 
 	errCh := make(chan error, 1)
 	go func() {
