@@ -10,6 +10,9 @@ ExecStart=/opt/t3-software-factory/bin/t3-factory serve
 Restart=on-failure
 RestartSec=3
 
+# Ensure co-located `t3` and coding agent CLIs in ~/.local/bin are discoverable under systemd
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+
 # Bind locally and place Tailscale Serve or Caddy in front for Tailnet HTTPS
 Environment=T3_FACTORY_HOST=127.0.0.1
 Environment=T3_FACTORY_PORT=4377

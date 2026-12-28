@@ -25,8 +25,7 @@ import (
 )
 
 const (
-	serviceName    = "t3-software-factory"
-	serviceVersion = "0.1.0"
+	serviceName = "t3-software-factory"
 )
 
 // NewHandler constructs the complete HTTP router for T3 Software Factory, including
@@ -52,7 +51,7 @@ func NewHandler(
 		writeJSON(w, http.StatusOK, types.HealthResponse{
 			OK:           true,
 			Service:      serviceName,
-			Version:      serviceVersion,
+			Version:      config.Version,
 			T3Mode:       conn.Mode,
 			MCPConnected: conn.MCPConnected,
 			CLIAvailable: conn.CLIAvailable,
@@ -87,7 +86,7 @@ func NewHandler(
 	mux.HandleFunc("PATCH /api/config", func(w http.ResponseWriter, r *http.Request) {
 		var body types.ConfigPatchRequest
 		if err := decodeJSON(r, &body); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			writeDecodeError(w, err)
 			return
 		}
 		updated, err := eng.UpdateConfig(body)
@@ -741,7 +740,7 @@ func NewHandler(
 			return
 		}
 		if len(rawBody) > maxJSONBodyBytes {
-			writeError(w, http.StatusUnauthorized, "Webhook payload too large.")
+			writeError(w, http.StatusRequestEntityTooLarge, "Webhook payload too large.")
 			return
 		}
 		sig := r.Header.Get("X-Factory-Signature-256")
@@ -944,7 +943,7 @@ func NewHandler(
 	webDistDir := resolveWebDistDir(cfg.WebDistDir)
 	mux.Handle("/", spaAndNotFoundHandler(webDistDir))
 
-	return withCORSAndAuth(cfg, store, mux)
+	return withRecoveryAndSecurityHeaders(withCORSAndAuth(cfg, store, mux))
 }
 
 // ListenAndServe initializes startup settings/bootstrap keys, starts the Factory engine
@@ -1112,7 +1111,7 @@ func requestOrigin(r *http.Request, fallback string) string {
 		return strings.TrimRight(fallback, "/")
 	}
 	scheme := "http"
-	if r.TLS != nil {
+	if r.TLS != nil || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https") {
 		scheme = "https"
 	}
 	return fmt.Sprintf("%s://%s", scheme, host)
@@ -1238,6 +1237,7 @@ func spaAndNotFoundHandler(webDistDir string) http.Handler {
 			return
 		}
 		w.Header().Set("Content-Type", contentTypeFor(target))
+		w.Header().Set("Cache-Control", cacheControlFor(rootReal, target))
 		w.WriteHeader(http.StatusOK)
 		if r.Method == http.MethodGet {
 			_, _ = w.Write(data)
@@ -1296,13 +1296,31 @@ func writeHTML(w http.ResponseWriter, status int, body string) {
 	_, _ = io.WriteString(w, body)
 }
 
+func cacheControlFor(webDistDir, target string) string {
+	ext := strings.ToLower(filepath.Ext(target))
+	if ext == ".html" {
+		return "no-cache"
+	}
+	if rel, err := filepath.Rel(webDistDir, target); err == nil {
+		slashRel := filepath.ToSlash(rel)
+		if strings.HasPrefix(slashRel, "assets/") {
+			return "public, max-age=31536000, immutable"
+		}
+	}
+	return "public, max-age=3600"
+}
+
 func oauthResultHTML(ok bool, message string) string {
 	title := "Connection Failed"
 	heading := "T3 Code OAuth Error"
+	badgeLabel := "ERROR"
+	badgeClass := "badge-err"
 	redirectScript := ""
 	if ok {
 		title = "T3 Code Connected"
 		heading = "T3 Code MCP Connected"
+		badgeLabel = "CONNECTED"
+		badgeClass = "badge-ok"
 		redirectScript = `<script>setTimeout(() => { window.location.href = "/?view=connect"; }, 1200);</script>`
 	}
 	escaped := html.EscapeString(message)
@@ -1310,22 +1328,67 @@ func oauthResultHTML(ok bool, message string) string {
 <html lang="en">
 <head>
   <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>%s · T3 Software Factory</title>
   <style>
-    body { font-family: ui-sans-serif, system-ui, sans-serif; background: #f7f5f0; color: #1b2028; display: grid; place-items: center; min-height: 100vh; margin: 0; }
-    .card { max-width: 480px; background: #fffefb; border: 1px solid #d9d3c7; border-radius: 10px; padding: 28px; }
-    h1 { font-size: 18px; margin: 0 0 8px; }
-    p { font-size: 14px; color: #4b5563; line-height: 1.5; margin: 0 0 20px; }
-    a { display: inline-block; background: #b84a1f; color: #fff; text-decoration: none; padding: 9px 16px; border-radius: 6px; font-size: 13px; font-weight: 600; }
+    :root {
+      --bg: oklch(0.978 0.003 255);
+      --card: oklch(0.998 0.001 255);
+      --rule: oklch(0.885 0.008 255);
+      --ink: oklch(0.185 0.015 255);
+      --ink2: oklch(0.44 0.013 255);
+      --accent: oklch(0.51 0.175 258);
+      --accent-hover: oklch(0.45 0.178 258);
+      --ok: oklch(0.44 0.135 154);
+      --ok-bg: oklch(0.952 0.026 154);
+      --err: oklch(0.49 0.19 25);
+      --err-bg: oklch(0.958 0.028 24);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: oklch(0.135 0.01 255);
+        --card: oklch(0.172 0.011 255);
+        --rule: oklch(0.275 0.014 255);
+        --ink: oklch(0.945 0.004 255);
+        --ink2: oklch(0.72 0.01 255);
+        --accent: oklch(0.68 0.155 252);
+        --accent-hover: oklch(0.74 0.145 252);
+        --ok: oklch(0.73 0.145 154);
+        --ok-bg: oklch(0.24 0.042 154);
+        --err: oklch(0.72 0.175 25);
+        --err-bg: oklch(0.25 0.05 24);
+      }
+    }
+    body { font-family: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif; background: var(--bg); color: var(--ink); display: grid; place-items: center; min-height: 100vh; margin: 0; padding: 16px; }
+    .card { width: 100%%; max-width: 460px; background: var(--card); border: 1px solid var(--rule); border-radius: 10px; padding: 28px; box-sizing: border-box; }
+    .head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+    .badge { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; padding: 3px 8px; border-radius: 999px; }
+    .badge-ok { color: var(--ok); background: var(--ok-bg); }
+    .badge-err { color: var(--err); background: var(--err-bg); }
+    h1 { font-size: 18px; font-weight: 600; margin: 0 0 8px; letter-spacing: -0.02em; }
+    p { font-size: 14px; color: var(--ink2); line-height: 1.55; margin: 0 0 22px; overflow-wrap: anywhere; }
+    a { display: inline-flex; align-items: center; background: var(--accent); color: #fff; text-decoration: none; padding: 9px 16px; border-radius: 6px; font-size: 13px; font-weight: 600; }
+    a:hover { background: var(--accent-hover); }
   </style>
 </head>
 <body>
   <div class="card">
+    <div class="head">
+      <svg width="28" height="28" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+        <rect x="2" y="2" width="60" height="60" rx="14" fill="#101622" stroke="#2A364B" stroke-width="2" />
+        <path d="M14 17.5C14 16.67 14.67 16 15.5 16H36.5C37.33 16 38 16.67 38 17.5V21C38 21.83 37.33 22.5 36.5 22.5H29.5V46.5C29.5 47.33 28.83 48 28 48H24C23.17 48 22.5 47.33 22.5 46.5V22.5H15.5C14.67 22.5 14 21.83 14 21V17.5Z" fill="#F8FAFC" />
+        <rect x="41.5" y="16" width="8.5" height="6.5" rx="1.6" fill="#3B82F6" />
+        <rect x="33.5" y="25.5" width="16.5" height="5.5" rx="1.5" fill="#3B82F6" />
+        <rect x="33.5" y="34" width="16.5" height="5.5" rx="1.5" fill="#3B82F6" />
+        <rect x="33.5" y="42.5" width="16.5" height="5.5" rx="1.5" fill="#3B82F6" />
+      </svg>
+      <span class="badge %s">%s</span>
+    </div>
     <h1>%s</h1>
     <p>%s</p>
     <a href="/?view=connect">Return to Software Factory</a>
   </div>
   %s
 </body>
-</html>`, title, heading, escaped, redirectScript)
+</html>`, title, badgeClass, badgeLabel, heading, escaped, redirectScript)
 }

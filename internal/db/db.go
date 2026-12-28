@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -22,10 +23,16 @@ import (
 
 var slugNonAlnumRE = regexp.MustCompile(`[^a-z0-9]+`)
 
+const (
+	defaultMaxRetainedEvents = 5000
+	eventPruneEveryInserts   = 250
+)
+
 // DB wraps a pure-Go SQLite database implementing full schema and query parity with server/db.ts.
 type DB struct {
-	sql *sql.DB
-	mu  sync.Mutex // guards multi-statement atomic operations such as bootstrap key creation
+	sql          *sql.DB
+	mu           sync.Mutex // guards multi-statement atomic operations such as bootstrap key creation
+	eventInserts atomic.Int64
 }
 
 // Open opens (or creates) the SQLite database at dbPath, enables WAL mode, busy_timeout=5000,
@@ -148,6 +155,7 @@ func (d *DB) migrate() error {
 
 		CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
 		CREATE INDEX IF NOT EXISTS idx_jobs_created_at ON jobs(created_at DESC);
+		CREATE INDEX IF NOT EXISTS idx_jobs_thread_id ON jobs(thread_id);
 
 		CREATE TABLE IF NOT EXISTS schedules (
 			id TEXT PRIMARY KEY,
@@ -173,6 +181,8 @@ func (d *DB) migrate() error {
 			created_at TEXT NOT NULL,
 			updated_at TEXT NOT NULL
 		);
+
+		CREATE INDEX IF NOT EXISTS idx_schedules_due ON schedules(enabled, next_run_at);
 
 		CREATE TABLE IF NOT EXISTS events (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -939,6 +949,9 @@ func (d *DB) AddEvent(input AddEventInput) (*types.FactoryEvent, error) {
 	if err != nil {
 		return nil, err
 	}
+	if d.eventInserts.Add(1)%eventPruneEveryInserts == 0 {
+		_, _ = d.PruneEvents(defaultMaxRetainedEvents)
+	}
 	return &types.FactoryEvent{
 		ID:         id,
 		Type:       input.Type,
@@ -951,6 +964,25 @@ func (d *DB) AddEvent(input AddEventInput) (*types.FactoryEvent, error) {
 		RepoName:   input.RepoName,
 		CreatedAt:  now,
 	}, nil
+}
+
+// PruneEvents deletes older event rows while keeping the newest maxKeep rows.
+// Returns the number of deleted rows.
+func (d *DB) PruneEvents(maxKeep int) (int64, error) {
+	if maxKeep < 1 {
+		maxKeep = defaultMaxRetainedEvents
+	}
+	res, err := d.sql.Exec(`
+		DELETE FROM events
+		WHERE id NOT IN (
+			SELECT id FROM events ORDER BY id DESC LIMIT ?
+		)
+	`, maxKeep)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
 }
 
 func (d *DB) ListEvents(limit int) ([]types.FactoryEvent, error) {

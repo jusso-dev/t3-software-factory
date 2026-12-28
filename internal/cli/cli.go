@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jusso-dev/t3-software-factory/internal/config"
 )
 
 // waitPollInterval controls how frequently "dispatch --wait" and "jobs wait"
@@ -28,9 +30,11 @@ GLOBAL FLAGS
   --url <url>          Factory server URL (env: T3_FACTORY_URL, default: http://127.0.0.1:4377)
   --token <token>      Factory API key (env: T3_FACTORY_TOKEN)
   --json               Emit raw JSON (recommended for agents & scripts)
+  -v, --version        Show version
   -h, --help           Show help
 
 COMMANDS
+  version                                Print CLI/server version
   serve                                  Start the T3 Software Factory web UI, API, and MCP server
   mcp                                    Run a stdio MCP server proxying to the hosted Factory /mcp endpoint
   status                                 Show Factory & T3 Code connection status and active counts
@@ -106,6 +110,20 @@ func Run(
 		sub = parsed.positional[1]
 	}
 	asJson := parsed.boolFlag("json")
+
+	if cmd == "version" || parsed.boolFlag("version") || parsed.boolFlag("v") {
+		if asJson {
+			enc := json.NewEncoder(stdout)
+			enc.SetIndent("", "  ")
+			_ = enc.Encode(map[string]string{
+				"service": "t3-software-factory",
+				"version": config.Version,
+			})
+			return 0
+		}
+		_, _ = fmt.Fprintf(stdout, "t3-software-factory %s\n", config.Version)
+		return 0
+	}
 
 	if cmd == "" || cmd == "help" || parsed.boolFlag("help") {
 		_, _ = io.WriteString(stdout, helpText)

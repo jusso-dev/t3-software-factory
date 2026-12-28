@@ -19,6 +19,7 @@ type parsedArgs struct {
 // unless an explicit '=' value is provided (e.g. --json=false).
 var knownBoolFlags = map[string]bool{
 	"help":        true,
+	"version":     true,
 	"json":        true,
 	"refresh":     true,
 	"create":      true,
@@ -119,6 +120,13 @@ func parseArgs(argv []string) parsedArgs {
 		}
 		if arg == "-h" {
 			out.flags["help"] = append(out.flags["help"], flagOccurrence{
+				isBool:    true,
+				posBefore: len(out.positional),
+			})
+			continue
+		}
+		if arg == "-v" {
+			out.flags["version"] = append(out.flags["version"], flagOccurrence{
 				isBool:    true,
 				posBefore: len(out.positional),
 			})

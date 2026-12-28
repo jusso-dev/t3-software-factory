@@ -895,3 +895,62 @@ func TestEngineNonReentrantTickJobs(t *testing.T) {
 		t.Fatalf("expected failed job with error, got status=%s err=%v", gotFail.Status, gotFail.Error)
 	}
 }
+
+func TestRecoverStuckDispatchingJobs(t *testing.T) {
+	eng, store, _, _ := newTestEngine(t, 2, true)
+
+	now := types.NowISO()
+	// 1. Orphaned dispatching job WITHOUT a thread ID -> should requeue
+	noThreadJob := types.FactoryJob{
+		ID:       "job_stuck_nothread",
+		Title:    "Stuck Before Launch",
+		RepoName: "alpha",
+		Prompt:   "Fix build",
+		Status:   types.JobStatusDispatching,
+		Source:   types.JobSourceUI,
+		Stages: []types.FactoryJobStageRun{
+			{StageID: "s1", StageName: "Execute", Status: types.JobStatusDispatching, StartedAt: &now},
+		},
+		CreatedAt: now,
+		StartedAt: &now,
+		UpdatedAt: now,
+	}
+	if _, err := store.InsertJob(&noThreadJob); err != nil {
+		t.Fatalf("insert noThreadJob: %v", err)
+	}
+
+	// 2. Orphaned dispatching job WITH a thread ID -> should resume as running
+	tid := "thr_resumed_1"
+	withThreadJob := types.FactoryJob{
+		ID:       "job_stuck_withthread",
+		Title:    "Stuck After Launch",
+		RepoName: "alpha",
+		Prompt:   "Run tests",
+		Status:   types.JobStatusDispatching,
+		Source:   types.JobSourceUI,
+		ThreadID: &tid,
+		Stages: []types.FactoryJobStageRun{
+			{StageID: "s1", StageName: "Execute", Status: types.JobStatusDispatching, ThreadID: &tid, StartedAt: &now},
+		},
+		CreatedAt: now,
+		StartedAt: &now,
+		UpdatedAt: now,
+	}
+	if _, err := store.InsertJob(&withThreadJob); err != nil {
+		t.Fatalf("insert withThreadJob: %v", err)
+	}
+
+	recovered := eng.RecoverStuckJobs()
+	if recovered != 2 {
+		t.Fatalf("expected 2 recovered jobs, got %d", recovered)
+	}
+
+	j1, _ := store.GetJob(noThreadJob.ID)
+	if j1.Status != types.JobStatusQueued || j1.Stages[0].Status != types.JobStatusQueued || j1.Stages[0].StartedAt != nil {
+		t.Fatalf("expected no-thread job requeued cleanly, got %+v", j1)
+	}
+	j2, _ := store.GetJob(withThreadJob.ID)
+	if j2.Status != types.JobStatusRunning || j2.Stages[0].Status != types.JobStatusRunning {
+		t.Fatalf("expected with-thread job resumed as running, got %+v", j2)
+	}
+}

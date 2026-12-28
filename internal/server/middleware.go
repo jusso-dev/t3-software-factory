@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/url"
+	"os"
 	"path"
 	"strings"
 
@@ -17,6 +20,16 @@ import (
 )
 
 const maxJSONBodyBytes = 4 << 20 // 4 MiB
+
+var errBodyTooLarge = errors.New("request body too large")
+
+func writeDecodeError(w http.ResponseWriter, err error) {
+	if errors.Is(err, errBodyTooLarge) {
+		writeError(w, http.StatusRequestEntityTooLarge, err.Error())
+		return
+	}
+	writeError(w, http.StatusBadRequest, err.Error())
+}
 
 // cleanURLPath normalizes duplicate slashes and dot segments so auth checks cannot be
 // bypassed by path tricks such as //api/keys or /api/webhooks/../keys.
@@ -106,13 +119,58 @@ func extractRemoteIP(remoteAddr string) string {
 	return strings.Trim(addr, "[]")
 }
 
-func applyCORS(w http.ResponseWriter, r *http.Request) (handled bool) {
-	origin := r.Header.Get("Origin")
-	if origin == "" {
-		origin = "*"
-	} else {
-		w.Header().Add("Vary", "Origin")
+func normalizeOriginURL(raw string) (string, string, bool) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", "", false
 	}
+	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host), u.Hostname(), true
+}
+
+func isAllowedCORSOrigin(cfg config.RuntimeConfig, origin string) bool {
+	normOrigin, host, ok := normalizeOriginURL(origin)
+	if !ok {
+		return false
+	}
+	if config.IsLoopbackHost(host) {
+		return true
+	}
+	if baseNorm, _, baseOK := normalizeOriginURL(cfg.FactoryBaseURL); baseOK && normOrigin == baseNorm {
+		return true
+	}
+	for _, allowed := range cfg.CORSOrigins {
+		if allowed == "*" {
+			return true
+		}
+		if allowNorm, _, allowOK := normalizeOriginURL(allowed); allowOK && normOrigin == allowNorm {
+			return true
+		}
+	}
+	return false
+}
+
+func applyCORS(cfg config.RuntimeConfig, w http.ResponseWriter, r *http.Request) (handled bool) {
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return true
+		}
+		return false
+	}
+
+	w.Header().Add("Vary", "Origin")
+	if !isAllowedCORSOrigin(cfg, origin) {
+		if r.Method == http.MethodOptions {
+			writeError(w, http.StatusForbidden, "CORS origin not allowed.")
+			return true
+		}
+		return false
+	}
+
 	w.Header().Set("Access-Control-Allow-Origin", origin)
 	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS")
@@ -121,6 +179,28 @@ func applyCORS(w http.ResponseWriter, r *http.Request) (handled bool) {
 		return true
 	}
 	return false
+}
+
+func withRecoveryAndSecurityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+
+		defer func() {
+			if rec := recover(); rec != nil {
+				_, _ = fmt.Fprintf(os.Stderr, "[t3-factory] panic handling %s %s: %v\n", r.Method, r.URL.Path, rec)
+				cleaned := cleanURLPath(r.URL.Path)
+				if isAPIPath(r.URL.Path, cleaned) || isMCPPath(r.URL.Path, cleaned) {
+					writeError(w, http.StatusInternalServerError, "Internal server error.")
+					return
+				}
+				http.Error(w, "Internal server error", http.StatusInternalServerError)
+			}
+		}()
+
+		next.ServeHTTP(w, r)
+	})
 }
 
 func withCORSAndAuth(cfg config.RuntimeConfig, store *db.DB, next http.Handler) http.Handler {
@@ -132,7 +212,7 @@ func withCORSAndAuth(cfg config.RuntimeConfig, store *db.DB, next http.Handler) 
 		inMCP := isMCPPath(rawPath, cleanedPath)
 
 		if inAPI {
-			if applyCORS(w, r) {
+			if applyCORS(cfg, w, r) {
 				return
 			}
 		}
@@ -171,19 +251,25 @@ func withCORSAndAuth(cfg config.RuntimeConfig, store *db.DB, next http.Handler) 
 
 			if verified.Role == types.APIKeyRoleReader && inMCP && r.Method == http.MethodPost {
 				bodyBytes, err := io.ReadAll(io.LimitReader(r.Body, maxJSONBodyBytes+1))
-				if err == nil {
-					r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
-					if readerMCPForbidden(bodyBytes) {
-						writeJSON(w, http.StatusForbidden, map[string]any{
-							"jsonrpc": "2.0",
-							"error": map[string]any{
-								"code":    -32003,
-								"message": "Reader API key cannot invoke mutating MCP tools.",
-							},
-							"id": nil,
-						})
-						return
-					}
+				if err != nil {
+					writeError(w, http.StatusBadRequest, "Failed to read request body.")
+					return
+				}
+				if len(bodyBytes) > maxJSONBodyBytes {
+					writeError(w, http.StatusRequestEntityTooLarge, errBodyTooLarge.Error())
+					return
+				}
+				r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+				if readerMCPForbidden(bodyBytes) {
+					writeJSON(w, http.StatusForbidden, map[string]any{
+						"jsonrpc": "2.0",
+						"error": map[string]any{
+							"code":    -32003,
+							"message": "Reader API key cannot invoke mutating MCP tools.",
+						},
+						"id": nil,
+					})
+					return
 				}
 			}
 
@@ -265,7 +351,7 @@ func decodeJSON(r *http.Request, dst any) error {
 		return err
 	}
 	if len(data) > maxJSONBodyBytes {
-		return errors.New("request body too large")
+		return errBodyTooLarge
 	}
 	if len(bytes.TrimSpace(data)) == 0 {
 		return io.EOF

@@ -114,6 +114,7 @@ type MCPClient struct {
 
 	mu           sync.RWMutex
 	initMu       sync.Mutex
+	refreshMu    sync.Mutex
 	stored       *types.StoredT3OAuth
 	pendingFlows map[string]pendingOAuthFlow
 	mcpSessionID string
@@ -866,6 +867,133 @@ func jsonRPCIDMatches(rawID json.RawMessage, expected int64) bool {
 	return false
 }
 
+const tokenRefreshLeeway = 60 * time.Second
+
+func (c *MCPClient) canRefresh() bool {
+	c.mu.RLock()
+	stored := c.stored
+	c.mu.RUnlock()
+	return stored != nil &&
+		stored.RefreshToken != nil &&
+		strings.TrimSpace(*stored.RefreshToken) != "" &&
+		strings.TrimSpace(stored.TokenEndpoint) != "" &&
+		strings.TrimSpace(stored.ClientID) != ""
+}
+
+func (c *MCPClient) needsProactiveRefresh() bool {
+	c.mu.RLock()
+	stored := c.stored
+	c.mu.RUnlock()
+	if stored == nil || stored.RefreshToken == nil || strings.TrimSpace(*stored.RefreshToken) == "" {
+		return false
+	}
+	if stored.ExpiresAt == nil || strings.TrimSpace(*stored.ExpiresAt) == "" {
+		return false
+	}
+	exp, err := types.ParseISO(*stored.ExpiresAt)
+	if err != nil {
+		return false
+	}
+	return !exp.After(time.Now().Add(tokenRefreshLeeway))
+}
+
+// RefreshAccessToken exchanges a persisted OAuth 2.1 refresh_token for a fresh access_token,
+// persists the updated credentials atomically, and resets the MCP session ID.
+func (c *MCPClient) RefreshAccessToken(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	c.refreshMu.Lock()
+	defer c.refreshMu.Unlock()
+
+	c.mu.RLock()
+	stored := c.stored
+	c.mu.RUnlock()
+	if stored == nil || stored.RefreshToken == nil || strings.TrimSpace(*stored.RefreshToken) == "" {
+		return errors.New("T3 Code MCP OAuth refresh_token is not available.")
+	}
+	if strings.TrimSpace(stored.TokenEndpoint) == "" || strings.TrimSpace(stored.ClientID) == "" {
+		return errors.New("T3 Code MCP OAuth token endpoint or client ID missing.")
+	}
+
+	form := url.Values{}
+	form.Set("grant_type", "refresh_token")
+	form.Set("refresh_token", strings.TrimSpace(*stored.RefreshToken))
+	form.Set("client_id", stored.ClientID)
+	if stored.MCPURL != "" {
+		form.Set("resource", stored.MCPURL)
+	}
+
+	reqCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, stored.TokenEndpoint, strings.NewReader(form.Encode()))
+	if err != nil {
+		return fmt.Errorf("build OAuth refresh request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	resp, err := c.client().Do(req)
+	if err != nil {
+		return fmt.Errorf("OAuth token refresh request failed: %w", err)
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxHTTPResponseBytes))
+	_ = resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("OAuth token refresh failed (%d): %s", resp.StatusCode, truncateStr(string(body), 200))
+	}
+
+	var tok struct {
+		AccessToken  string   `json:"access_token"`
+		RefreshToken *string  `json:"refresh_token"`
+		TokenType    string   `json:"token_type"`
+		ExpiresIn    *float64 `json:"expires_in"`
+		Scope        *string  `json:"scope"`
+	}
+	if err := json.Unmarshal(body, &tok); err != nil {
+		return fmt.Errorf("parse OAuth refresh response: %w", err)
+	}
+	if strings.TrimSpace(tok.AccessToken) == "" {
+		return errors.New("OAuth refresh response did not include access_token.")
+	}
+
+	updated := *stored
+	updated.AccessToken = tok.AccessToken
+	if tok.RefreshToken != nil && strings.TrimSpace(*tok.RefreshToken) != "" {
+		updated.RefreshToken = tok.RefreshToken
+	}
+	if strings.TrimSpace(tok.TokenType) != "" {
+		updated.TokenType = strings.TrimSpace(tok.TokenType)
+	}
+	if tok.Scope != nil && strings.TrimSpace(*tok.Scope) != "" {
+		updated.Scope = tok.Scope
+	}
+	if tok.ExpiresIn != nil {
+		exp := types.FormatISO(time.Now().UTC().Add(time.Duration(*tok.ExpiresIn * float64(time.Second))))
+		updated.ExpiresAt = &exp
+	}
+
+	if err := c.saveStored(updated); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.mcpSessionID = ""
+	c.lastError = nil
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *MCPClient) ensureFreshToken(ctx context.Context) error {
+	if c.needsProactiveRefresh() {
+		if err := c.RefreshAccessToken(ctx); err != nil {
+			// If current access token is still unexpired, allow the call to proceed.
+			if !c.IsConnected() {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // InitializeSession performs MCP initialize -> notifications/initialized -> tools/list.
 func (c *MCPClient) InitializeSession(ctx context.Context) error {
 	c.initMu.Lock()
@@ -874,6 +1002,9 @@ func (c *MCPClient) InitializeSession(ctx context.Context) error {
 }
 
 func (c *MCPClient) initializeSessionLocked(ctx context.Context) error {
+	if err := c.ensureFreshToken(ctx); err != nil {
+		return err
+	}
 	if !c.IsConnected() {
 		return errors.New("T3 Code MCP OAuth token missing or expired.")
 	}
@@ -995,6 +1126,9 @@ func (c *MCPClient) CallToolJSON(
 	args map[string]any,
 	timeout time.Duration,
 ) (json.RawMessage, error) {
+	if err := c.ensureFreshToken(ctx); err != nil {
+		return nil, err
+	}
 	if !c.IsConnected() {
 		return nil, errors.New("T3 Code MCP is not connected. Complete OAuth in Connect & API.")
 	}
@@ -1106,6 +1240,24 @@ func (c *MCPClient) CallToolJSON(
 	}
 
 	var statusErr *httpStatusError
+	if errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusUnauthorized && c.canRefresh() {
+		if refreshErr := c.RefreshAccessToken(ctx); refreshErr == nil {
+			c.initMu.Lock()
+			reinitErr := c.initializeSessionLocked(ctx)
+			c.initMu.Unlock()
+			if reinitErr == nil {
+				retryRaw, _, retryErr := execute()
+				if retryErr == nil {
+					c.mu.Lock()
+					c.lastError = nil
+					c.mu.Unlock()
+					return retryRaw, nil
+				}
+				err = retryErr
+			}
+		}
+	}
+
 	if errors.As(err, &statusErr) && (statusErr.StatusCode == http.StatusBadRequest || statusErr.StatusCode == http.StatusNotFound) {
 		c.initMu.Lock()
 		c.mu.RLock()

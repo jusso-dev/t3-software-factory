@@ -1055,3 +1055,87 @@ func TestListenAndServeBootstrapAndGracefulShutdown(t *testing.T) {
 		t.Fatalf("ListenAndServe did not exit on ctx cancel")
 	}
 }
+
+func TestHardenedCORSSecurityHeadersCacheControlAndRecovery(t *testing.T) {
+	webDir := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(webDir, "assets"), 0o755)
+	_ = os.WriteFile(filepath.Join(webDir, "index.html"), []byte("<html>ok</html>"), 0o644)
+	_ = os.WriteFile(filepath.Join(webDir, "assets", "app-abc123.js"), []byte("console.log(1);"), 0o644)
+
+	env := setupTestServer(t, config.RuntimeConfig{
+		Host:                        "127.0.0.1",
+		Port:                        4377,
+		FactoryBaseURL:              "https://factory.internal.example",
+		RequireAuth:                 true,
+		AllowLocalhostUIWithoutAuth: false,
+		WebDistDir:                  webDir,
+	}, true)
+
+	// 1. Security headers present on responses
+	resp, _ := doReq(t, http.MethodGet, env.srv.URL+"/health", "", nil, nil)
+	if resp.Header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("missing X-Content-Type-Options: nosniff")
+	}
+	if resp.Header.Get("X-Frame-Options") != "DENY" {
+		t.Fatalf("missing X-Frame-Options: DENY")
+	}
+	if resp.Header.Get("Referrer-Policy") != "no-referrer" {
+		t.Fatalf("missing Referrer-Policy: no-referrer")
+	}
+
+	// 2. Untrusted third-party CORS Origin is blocked (403 on OPTIONS, no ACAO on GET)
+	evilPreflight, _ := doReq(t, http.MethodOptions, env.srv.URL+"/api/jobs", "", nil, map[string]string{
+		"Origin": "https://evil.example",
+	})
+	if evilPreflight.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for untrusted CORS preflight, got %d", evilPreflight.StatusCode)
+	}
+	if evilPreflight.Header.Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("must not reflect untrusted Origin, got %q", evilPreflight.Header.Get("Access-Control-Allow-Origin"))
+	}
+
+	// 3. Configured FactoryBaseURL origin IS allowed
+	trustedPreflight, _ := doReq(t, http.MethodOptions, env.srv.URL+"/api/jobs", "", nil, map[string]string{
+		"Origin": "https://factory.internal.example",
+	})
+	if trustedPreflight.StatusCode != http.StatusNoContent ||
+		trustedPreflight.Header.Get("Access-Control-Allow-Origin") != "https://factory.internal.example" {
+		t.Fatalf("expected FactoryBaseURL origin allowed, got status=%d acao=%q",
+			trustedPreflight.StatusCode, trustedPreflight.Header.Get("Access-Control-Allow-Origin"))
+	}
+
+	// 4. Static Cache-Control: index.html -> no-cache, /assets/* -> immutable
+	idxResp, _ := doReq(t, http.MethodGet, env.srv.URL+"/", "", nil, nil)
+	if idxResp.Header.Get("Cache-Control") != "no-cache" {
+		t.Fatalf("expected index.html Cache-Control=no-cache, got %q", idxResp.Header.Get("Cache-Control"))
+	}
+	assetResp, _ := doReq(t, http.MethodGet, env.srv.URL+"/assets/app-abc123.js", "", nil, nil)
+	if !strings.Contains(assetResp.Header.Get("Cache-Control"), "immutable") {
+		t.Fatalf("expected hashed asset Cache-Control immutable, got %q", assetResp.Header.Get("Cache-Control"))
+	}
+
+	// 5. Panic recovery middleware catches panics cleanly with JSON 500 on /api/*
+	panicHandler := withRecoveryAndSecurityHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		panic("boom")
+	}))
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/panic", nil)
+	panicHandler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), `"error"`) {
+		t.Fatalf("expected recovered JSON 500, got code=%d body=%q", rec.Code, rec.Body.String())
+	}
+
+	// 6. requestOrigin respects X-Forwarded-Proto: https
+	fwdReq := httptest.NewRequest(http.MethodGet, "/api/t3/oauth/start", nil)
+	fwdReq.Host = "factory.tailnet.ts.net"
+	fwdReq.Header.Set("X-Forwarded-Proto", "https")
+	if got := requestOrigin(fwdReq, "http://127.0.0.1:4377"); got != "https://factory.tailnet.ts.net" {
+		t.Fatalf("expected https forwarded origin, got %q", got)
+	}
+
+	// 7. OAuth callback HTML uses Hallmark palette & dark mode support (no legacy warm beige)
+	okHTML := oauthResultHTML(true, "Connected")
+	if strings.Contains(okHTML, "#b84a1f") || !strings.Contains(okHTML, "prefers-color-scheme: dark") {
+		t.Fatalf("oauthResultHTML should use Hallmark palette with dark-mode support")
+	}
+}

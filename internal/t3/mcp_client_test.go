@@ -540,3 +540,135 @@ func TestMCPClient_RetryExhaustionAndConcurrentLazyInit(t *testing.T) {
 	}
 	srv.mu.Unlock()
 }
+
+func TestMCPClientAutoRefreshToken(t *testing.T) {
+	var (
+		mu           sync.Mutex
+		refreshCount int
+		activeToken  = "tok-initial"
+	)
+
+	var ts *httptest.Server
+	ts = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/oauth/token":
+			if err := r.ParseForm(); err != nil {
+				http.Error(w, "bad form", http.StatusBadRequest)
+				return
+			}
+			if r.Form.Get("grant_type") != "refresh_token" || r.Form.Get("refresh_token") == "" {
+				http.Error(w, "invalid refresh grant", http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			refreshCount++
+			n := refreshCount
+			activeToken = fmt.Sprintf("tok-refreshed-%d", n)
+			tok := activeToken
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token":  tok,
+				"refresh_token": fmt.Sprintf("ref-%d", n),
+				"token_type":    "Bearer",
+				"expires_in":    3600,
+			})
+		case "/mcp":
+			mu.Lock()
+			wantAuth := "Bearer " + activeToken
+			mu.Unlock()
+			if r.Header.Get("Authorization") != wantAuth {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			var req struct {
+				ID     json.RawMessage `json:"id"`
+				Method string          `json:"method"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Mcp-Session-Id", "sess-refreshed")
+			switch req.Method {
+			case "initialize":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      req.ID,
+					"result": map[string]any{
+						"serverInfo": map[string]any{"name": "T3 Code", "version": "0.1.18"},
+					},
+				})
+			case "notifications/initialized":
+				w.WriteHeader(http.StatusAccepted)
+			case "tools/list":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      req.ID,
+					"result": map[string]any{
+						"tools": []map[string]any{{"name": "t3_project_list"}},
+					},
+				})
+			case "tools/call":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      req.ID,
+					"result": map[string]any{
+						"structuredContent": map[string]any{"ok": true},
+					},
+				})
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ts.Close()
+
+	// Seed an already-expired access token WITH a valid refresh_token.
+	expiredAt := types.FormatISO(time.Now().UTC().Add(-5 * time.Minute))
+	oauthPath := filepath.Join(t.TempDir(), "t3-oauth.json")
+	stored := types.StoredT3OAuth{
+		T3BaseURL:     ts.URL,
+		MCPURL:        ts.URL + "/mcp",
+		AccessToken:   "tok-expired",
+		RefreshToken:  types.StrPtr("ref-initial"),
+		TokenType:     "Bearer",
+		ExpiresAt:     &expiredAt,
+		ClientID:      "client-1",
+		TokenEndpoint: ts.URL + "/oauth/token",
+		ConnectedAt:   types.NowISO(),
+	}
+	raw, _ := json.Marshal(stored)
+	if err := os.WriteFile(oauthPath, raw, 0o600); err != nil {
+		t.Fatalf("write oauth file: %v", err)
+	}
+
+	client := NewMCPClient(oauthPath, nil)
+	ctx := context.Background()
+
+	// 1. Proactive refresh on expired token succeeds transparently on CallTool.
+	res, err := client.CallTool(ctx, "t3_project_list", nil, 5*time.Second)
+	if err != nil {
+		t.Fatalf("CallTool with expired token should auto-refresh, got: %v", err)
+	}
+	if res["ok"] != true {
+		t.Fatalf("unexpected CallTool response: %#v", res)
+	}
+
+	// 2. Simulate server revoking active token -> HTTP 401 triggers reactive refresh + retry once.
+	mu.Lock()
+	activeToken = "tok-force-401"
+	mu.Unlock()
+	res2, err := client.CallTool(ctx, "t3_project_list", nil, 5*time.Second)
+	if err != nil {
+		t.Fatalf("CallTool after 401 should auto-refresh and retry, got: %v", err)
+	}
+	if res2["ok"] != true {
+		t.Fatalf("unexpected CallTool retry response: %#v", res2)
+	}
+
+	mu.Lock()
+	gotRefreshes := refreshCount
+	mu.Unlock()
+	if gotRefreshes != 2 {
+		t.Fatalf("expected 2 OAuth token refreshes (proactive + reactive 401), got %d", gotRefreshes)
+	}
+}

@@ -1,5 +1,6 @@
 BINARY := bin/t3-factory
-LDFLAGS := -s -w
+VERSION ?= 0.1.0
+LDFLAGS := -s -w -X github.com/jusso-dev/t3-software-factory/internal/config.Version=$(VERSION)
 
 .PHONY: build build-web build-go build-linux-amd64 build-linux-arm64 test vet clean
 

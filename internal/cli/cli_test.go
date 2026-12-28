@@ -866,3 +866,23 @@ func TestValidationErrorsDisconnectedStatusAndCancel(t *testing.T) {
 		}
 	}
 }
+
+func TestVersionCommand(t *testing.T) {
+	for _, argv := range [][]string{{"version"}, {"--version"}, {"-v"}} {
+		code, stdout, stderr := runCLI(t, argv, nil)
+		if code != 0 || stderr != "" || !strings.HasPrefix(stdout, "t3-software-factory ") {
+			t.Fatalf("args %v: code=%d stdout=%q stderr=%q", argv, code, stdout, stderr)
+		}
+	}
+	code, stdout, stderr := runCLI(t, []string{"version", "--json"}, nil)
+	if code != 0 || stderr != "" {
+		t.Fatalf("version --json failed: code=%d stderr=%q", code, stderr)
+	}
+	var payload map[string]string
+	if err := json.Unmarshal([]byte(stdout), &payload); err != nil {
+		t.Fatalf("invalid json output: %v (%q)", err, stdout)
+	}
+	if payload["service"] != "t3-software-factory" || payload["version"] == "" {
+		t.Fatalf("unexpected version payload: %#v", payload)
+	}
+}

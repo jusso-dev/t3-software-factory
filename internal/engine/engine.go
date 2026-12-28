@@ -201,6 +201,10 @@ func (e *Engine) Start(ctx context.Context) {
 	e.loopWG.Add(4)
 	e.mu.Unlock()
 
+	// Recover any jobs orphaned in 'dispatching' state by a prior crash/restart
+	// so they never permanently leak concurrency slots or root repo locks.
+	e.RecoverStuckJobs()
+
 	// 1. Job polling loop (supports dynamic interval reset)
 	go func() {
 		defer e.loopWG.Done()
@@ -314,6 +318,61 @@ func (e *Engine) triggerJobTickAsync() {
 		defer e.bgWG.Done()
 		e.TickJobs(ctx)
 	}()
+}
+
+// RecoverStuckJobs reconciles jobs left in 'dispatching' state after an unclean shutdown.
+// Jobs that already received a T3 threadId transition to 'running' so polling resumes;
+// jobs with no threadId are requeued so they dispatch cleanly without leaking slots.
+func (e *Engine) RecoverStuckJobs() int {
+	stuck, err := e.db.ListJobs(db.ListJobsOptions{
+		Status: []types.JobStatus{types.JobStatusDispatching},
+		Limit:  100,
+	})
+	if err != nil || len(stuck) == 0 {
+		return 0
+	}
+
+	recovered := 0
+	for i := range stuck {
+		job := &stuck[i]
+		hasThread := strings.TrimSpace(types.DerefStr(job.ThreadID)) != ""
+		if !hasThread && job.CurrentStageIndex >= 0 && job.CurrentStageIndex < len(job.Stages) {
+			hasThread = strings.TrimSpace(types.DerefStr(job.Stages[job.CurrentStageIndex].ThreadID)) != ""
+		}
+
+		var reason string
+		if hasThread {
+			job.Status = types.JobStatusRunning
+			if job.CurrentStageIndex >= 0 && job.CurrentStageIndex < len(job.Stages) {
+				job.Stages[job.CurrentStageIndex].Status = types.JobStatusRunning
+			}
+			reason = "Resumed orphaned dispatching job with existing T3 thread"
+		} else {
+			job.Status = types.JobStatusQueued
+			if job.CurrentStageIndex >= 0 && job.CurrentStageIndex < len(job.Stages) {
+				job.Stages[job.CurrentStageIndex].Status = types.JobStatusQueued
+				job.Stages[job.CurrentStageIndex].StartedAt = nil
+			}
+			reason = "Requeued orphaned dispatching job after server restart"
+		}
+
+		if _, err := e.db.UpdateJob(job); err != nil {
+			continue
+		}
+		recovered++
+		if e.bus != nil {
+			e.bus.Emit(eventbus.NewJobPacket(*job))
+		}
+		e.RecordEvent(db.AddEventInput{
+			Type:     "job.recovered",
+			Severity: types.EventSeverityWarn,
+			Title:    fmt.Sprintf("Recovered %q (%s)", job.Title, job.Status),
+			Detail:   &reason,
+			JobID:    types.StrPtr(job.ID),
+			RepoName: types.StrPtr(job.RepoName),
+		})
+	}
+	return recovered
 }
 
 // RecordEvent inserts a FactoryEvent into SQLite and emits it on the SSE bus.

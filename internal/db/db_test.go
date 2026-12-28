@@ -433,3 +433,40 @@ func TestEventsAPIKeysBootstrapOAuthAndHosts(t *testing.T) {
 		t.Fatalf("DeleteHost: %v %v", hostDel, err)
 	}
 }
+
+func TestPruneEventsAndIndexes(t *testing.T) {
+	d := openTestDB(t)
+
+	// Verify due-schedules and job-thread indexes exist.
+	for _, idxName := range []string{"idx_schedules_due", "idx_jobs_thread_id"} {
+		var name string
+		err := d.SQL().QueryRow(`SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?`, idxName).Scan(&name)
+		if err != nil || name != idxName {
+			t.Fatalf("expected index %q to exist, got name=%q err=%v", idxName, name, err)
+		}
+	}
+
+	for i := 0; i < 12; i++ {
+		if _, err := d.AddEvent(AddEventInput{
+			Type:  "test.event",
+			Title: "Event",
+		}); err != nil {
+			t.Fatalf("AddEvent %d: %v", i, err)
+		}
+	}
+
+	deleted, err := d.PruneEvents(5)
+	if err != nil {
+		t.Fatalf("PruneEvents: %v", err)
+	}
+	if deleted != 7 {
+		t.Fatalf("expected 7 pruned rows, got %d", deleted)
+	}
+	remaining, err := d.ListEvents(50)
+	if err != nil {
+		t.Fatalf("ListEvents: %v", err)
+	}
+	if len(remaining) != 5 {
+		t.Fatalf("expected 5 retained events, got %d", len(remaining))
+	}
+}

@@ -8,6 +8,9 @@ import (
 	"strings"
 )
 
+// Version is the semantic version of t3-software-factory (overridable at build time via -ldflags).
+var Version = "0.1.0"
+
 // RuntimeConfig holds all server runtime configuration, matching server/config.ts
 // plus web static bundle discovery and optional bootstrap admin key config.
 type RuntimeConfig struct {
@@ -27,6 +30,7 @@ type RuntimeConfig struct {
 	RequireAuth                 bool
 	AllowLocalhostUIWithoutAuth bool
 	BootstrapAdminKey           string
+	CORSOrigins                 []string
 }
 
 func parseBool(value string, hasValue bool, fallback bool) bool {
@@ -221,6 +225,15 @@ func LoadRuntimeConfigFromLookup(lookup func(string) (string, bool)) (*RuntimeCo
 
 	bootstrapAdminKey := strings.TrimSpace(get("T3_FACTORY_BOOTSTRAP_ADMIN_KEY"))
 
+	var corsOrigins []string
+	if raw := strings.TrimSpace(get("T3_FACTORY_CORS_ORIGINS")); raw != "" {
+		for _, part := range strings.Split(raw, ",") {
+			if trimmed := strings.TrimRight(strings.TrimSpace(part), "/"); trimmed != "" {
+				corsOrigins = append(corsOrigins, trimmed)
+			}
+		}
+	}
+
 	return &RuntimeConfig{
 		Port:                        port,
 		Host:                        host,
@@ -238,5 +251,6 @@ func LoadRuntimeConfigFromLookup(lookup func(string) (string, bool)) (*RuntimeCo
 		RequireAuth:                 requireAuth,
 		AllowLocalhostUIWithoutAuth: allowLocalhostUIWithoutAuth,
 		BootstrapAdminKey:           bootstrapAdminKey,
+		CORSOrigins:                 corsOrigins,
 	}, nil
 }

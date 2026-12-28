@@ -47,13 +47,6 @@ func serveCommand(ctx context.Context, args []string) error {
 	}
 	defer func() { _ = store.Close() }()
 
-	if cfg.InitialT3BaseURL != nil && strings.TrimSpace(*cfg.InitialT3BaseURL) != "" {
-		existing, err := store.GetSetting("t3BaseUrl")
-		if err == nil && (existing == nil || strings.TrimSpace(*existing) == "") {
-			_ = store.SetSetting("t3BaseUrl", strings.TrimSpace(*cfg.InitialT3BaseURL))
-		}
-	}
-
 	bus := eventbus.New()
 	defer bus.Close()
 
@@ -74,9 +67,6 @@ func serveCommand(ctx context.Context, args []string) error {
 	}
 	fmt.Printf("  T3 Bridge:    mode=%s url=%s\n", t3Mode, bridge.GetT3BaseURL())
 	fmt.Printf("  Web UI dir:   %s\n", webDir)
-
-	eng.Start(ctx)
-	defer eng.Stop()
 
 	return server.ListenAndServe(ctx, *cfg, store, bus, bridge, eng)
 }
