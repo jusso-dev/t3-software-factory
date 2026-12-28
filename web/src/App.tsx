@@ -22,6 +22,7 @@ import type {
   LinkedEnvironmentSummary,
   ProviderCapabilitySummary,
 } from '@shared/types';
+import { BrandMark } from './components/BrandMark';
 import { InspectorDrawer, type InspectorTarget } from './components/InspectorDrawer';
 import { StatusPill } from './components/StatusPill';
 import { api, getStoredToken, onStoredTokenChange, subscribeEventStream } from './lib/api';
@@ -472,20 +473,7 @@ export const App: React.FC = () => {
           style={{ borderBottom: '1px solid var(--border-hairline)' }}
         >
           <div className="flex min-w-0 items-center gap-2.5">
-            <span
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md"
-              style={{
-                backgroundColor: 'var(--accent)',
-                color: 'var(--accent-ink)',
-              }}
-              aria-hidden="true"
-            >
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                <rect x="2" y="2.5" width="12" height="2.2" rx="0.6" fill="currentColor" />
-                <rect x="4.5" y="6.9" width="7" height="2.2" rx="0.6" fill="currentColor" />
-                <rect x="6.9" y="11.3" width="2.2" height="2.4" rx="0.6" fill="currentColor" />
-              </svg>
-            </span>
+            <BrandMark size={30} />
             <div className="min-w-0">
               <div
                 className="font-display truncate text-sm font-semibold leading-tight"

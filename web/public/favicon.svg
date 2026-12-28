@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none" role="img" aria-label="T3 Software Factory">
+  <defs>
+    <linearGradient id="t3f-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#141B29" />
+      <stop offset="100%" stop-color="#0B1018" />
+    </linearGradient>
+    <linearGradient id="t3f-cobalt" x1="34" y1="16" x2="52" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4B8BFF" />
+      <stop offset="100%" stop-color="#2563EB" />
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#t3f-bg)" stroke="#2A364B" stroke-width="2" />
+  <path
+    d="M14 17.5C14 16.6716 14.6716 16 15.5 16H36.5C37.3284 16 38 16.6716 38 17.5V21C38 21.8284 37.3284 22.5 36.5 22.5H29.5V46.5C29.5 47.3284 28.8284 48 28 48H24C23.1716 48 22.5 47.3284 22.5 46.5V22.5H15.5C14.6716 22.5 14 21.8284 14 21V17.5Z"
+    fill="#F8FAFC"
+  />
+  <rect x="41.5" y="16" width="8.5" height="6.5" rx="1.6" fill="url(#t3f-cobalt)" />
+  <rect x="33.5" y="25.5" width="16.5" height="5.5" rx="1.5" fill="url(#t3f-cobalt)" />
+  <rect x="33.5" y="34" width="16.5" height="5.5" rx="1.5" fill="url(#t3f-cobalt)" />
+  <rect x="33.5" y="42.5" width="16.5" height="5.5" rx="1.5" fill="url(#t3f-cobalt)" />
+</svg>

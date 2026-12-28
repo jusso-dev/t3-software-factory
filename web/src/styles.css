@@ -33,6 +33,11 @@
   --accent-border:      oklch(0.82 0.065 258);
   --accent-ink:         var(--color-accent-ink);
 
+  /* Brand mark badge tokens (shared across Light & Dark for consistent identity) */
+  --brand-badge-bg:     oklch(0.165 0.016 255);
+  --brand-badge-border: oklch(0.305 0.022 255);
+  --brand-mark-ink:     oklch(0.985 0.003 255);
+
   --signal-ok:          oklch(0.44 0.135 154);
   --signal-ok-bg:       oklch(0.952 0.026 154);
   --signal-ok-border:   oklch(0.835 0.068 154);

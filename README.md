@@ -1,3 +1,14 @@
+<p align="center">
+  <img src="docs/assets/readme-banner.png" alt="T3 Software Factory — Autonomous Control Plane for Hosted T3 Code" width="100%" />
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Go-1.24-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.24" />
+  <img src="https://img.shields.io/badge/SQLite-Pure%20Go%20(CGO__ENABLED%3D0)-2563EB?style=flat-square" alt="Pure Go SQLite" />
+  <img src="https://img.shields.io/badge/MCP-24%20Tools%20(HTTP%20%2B%20Stdio)-0F172A?style=flat-square" alt="24 MCP Tools" />
+  <img src="https://img.shields.io/badge/License-MIT-334155?style=flat-square" alt="MIT License" />
+</p>
+
 # T3 Software Factory
 
 Turn a hosted **T3 Code** server (`t3 serve` / `t3 service install`) into an autonomous **Software Factory** with:
